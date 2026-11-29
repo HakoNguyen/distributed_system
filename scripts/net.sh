@@ -209,7 +209,7 @@ prod() {
   true   # set -e: kiểm cuối không vi phạm thì && trả 1, không được làm dừng script
 }
 
-# Mật khẩu không viết cứng, file bí mật không bị commit (vòng 7)
+# Mật khẩu không viết cứng, file bí mật không bị commit (vòng 7); vòng 8: chaos-check, chaos-results/
 secrets() {
   c=infra/compose.yml
   grep -v '^ *#' "$c" | grep -qE 'POSTGRES_PASSWORD: *app *$|app:app@' && bad "$c: còn mật khẩu app viết cứng"
@@ -219,13 +219,13 @@ secrets() {
   for v in DB_PASSWORD REPLICATION_PASSWORD; do
     grep -q "^$v=." "$EXAMPLE" 2>/dev/null || bad "$EXAMPLE: thiếu $v (giá trị giả)"
   done
-  for f in db/replication.sh db/pg-start.sh scripts/db.sh scripts/k10.sh; do [ -f "$f" ] || bad "thiếu $f"; done
-  for t in promote rejoin sync-mode backup db-status; do
+  for f in db/replication.sh db/pg-start.sh scripts/db.sh scripts/k10.sh scripts/chaos-check.sh; do [ -f "$f" ] || bad "thiếu $f"; done
+  for t in promote rejoin sync-mode backup db-status chaos-check; do
     grep -q "^\.PHONY:.* $t\( \|\$\)" Makefile || bad "Makefile: thiếu lệnh $t"
   done
   if git rev-parse --git-dir >/dev/null 2>&1; then
     git ls-files --error-unmatch infra/env/local-secrets.env >/dev/null 2>&1 && bad "infra/env/local-secrets.env đang bị git track"
-    for f in infra/env/local-secrets.env backups/x.dump .k10-b.log; do
+    for f in infra/env/local-secrets.env backups/x.dump .k10-b.log chaos-results/chaos-x.md; do
       git check-ignore -q "$f" || bad ".gitignore phải bỏ qua $f"
     done
   fi

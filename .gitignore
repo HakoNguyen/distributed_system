@@ -9,3 +9,5 @@ __pycache__/
 infra/env/local-secrets.env
 backups/
 .k10-*.log
+# Vòng 8: kết quả make chaos-check (bảng và log thô)
+chaos-results/

@@ -30,6 +30,17 @@ class Heartbeat(BaseModel):
     recovering: bool = False
 
 
+class MovementEvent(BaseModel):
+    """Một sự kiện đọc từ Redpanda (docs/api.md mục 3). Sink kiểm trước khi áp; sai thì vào dead_letter (vòng 8)."""
+    branch_id: int = Field(gt=0)
+    movement_id: int = Field(gt=0)
+    product_id: int = Field(gt=0)
+    move_type: Literal["INIT", "SALE", "RECEIPT"]
+    qty_delta: int
+    qty_after: int = Field(ge=0)
+    node_time: datetime
+
+
 class SnapshotCell(BaseModel):
     """Một ô (chi nhánh, mã hàng) nhận từ node khác qua GET /api/snapshot. Kiểm trước khi merge."""
     branch_id: int

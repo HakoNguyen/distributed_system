@@ -1,8 +1,8 @@
 # Kịch bản demo
 
-Dựng hệ thống trên 2–3 máy thật, rồi đi qua K1–K9 để chứng minh từng tính chất ở `spec.md` mục 2.
+Dựng hệ thống trên 2–3 máy thật, rồi đi qua K1–K15 để chứng minh từng tính chất ở `spec.md` mục 2.
 Nên dựng đủ trên hai máy **sớm**, ít nhất hai ngày trước hôm demo, và chạy đủ K1 đến K5 ít nhất hai lần.
-Chỉ có một máy: mô phỏng 3 máy, xem mục 3, phần "Chạy trên một máy"; K1–K9 chạy như nhau.
+Chỉ có một máy: mô phỏng 3 máy, xem mục 3, phần "Chạy trên một máy"; K1–K15 chạy như nhau; đo HA tự động bằng `make chaos-check` (mục 5, cuối).
 
 ## 1. Nối các máy bằng mạng overlay
 
@@ -77,6 +77,8 @@ Máy A phải thấy **9 container chạy** (redpanda, console, nginx, và 6 con
 
 **Nâng từ bản trước vòng 5:** schema bản sao có thêm bảng `peer_view`, nên chạy `make reset` một lần trên **mọi** máy (một máy: `make local-reset`, lệnh này cũng dựng lại mạng `minigo-wan` có vùng IP động riêng). Dữ liệu demo bị xoá.
 
+**Nâng từ bản trước vòng 8:** bảng mới `dead_letter` ở CSDL bản sao: `make reset` trên mọi máy (một máy: `make local-reset`).
+
 Cụm broker chỉ lập khi **đủ 3 broker** (mọi địa chỉ trong `BROKER_SEEDS`); trước đó relay, sink báo lỗi và tự thử lại, `docker compose logs topic-init` ghi "Chờ cụm broker". Kiểm tra: `docker compose exec redpanda rpk cluster health` phải có `Healthy: true`, `All nodes: [1 2 3]`.
 
 **Đã chạy bản một broker (trước vòng 2)?** Dữ liệu broker cũ không nhập được vào cụm: chạy `make reset` trên **mọi** máy.
@@ -104,7 +106,7 @@ POS, bản sao, broker), chỉ mất liên lạc với node khác, đúng như r
 vùng IP động riêng). `make local-up` trên mạng cũ sẽ dừng và nhắc việc này.
 
 ```bash
-make local-up        # tạo minigo-wan, dựng node C, B rồi A (25 container, cộng topic-init chạy một lần)
+make local-up        # tạo minigo-wan, dựng node C, B rồi A (28 container, cộng topic-init chạy một lần)
 make cut N=b         # rút mạng node B
 make heal N=b        # cắm lại, đúng IP và alias cũ
 make local-down      # dừng 3 node, giữ dữ liệu
@@ -121,7 +123,7 @@ make kill N=a S=nginx          # "chết": giết một container (start để b
 
 Ba cổng vào giống hệt nhau: `localhost:8012/cn2/` cũng là POS CN2, `localhost:8022/` cũng là dashboard toàn chuỗi.
 
-K1–K9 ở mục 5 giữ nguyên, chỉ đổi thao tác:
+K1–K15 ở mục 5 giữ nguyên, chỉ đổi thao tác:
 
 | Kịch bản | Máy thật | Một máy |
 |---|---|---|
@@ -210,7 +212,7 @@ docker compose exec branch_api sh tre.sh on 300 100.64.0.1
 
 ## 5. Kịch bản K1–K15
 
-(K10 dành cho vòng 7.) Từ vòng 4 hai màn hình được làm lại theo thao tác nghiệp vụ. Dashboard trụ sở có thanh bên
+Từ vòng 4 hai màn hình được làm lại theo thao tác nghiệp vụ. Dashboard trụ sở có thanh bên
 (menu, bản sao đang trả lời, trạng thái đồng bộ tóm tắt) và bốn tab; tab đang mở nằm trong địa chỉ
 (`http://localhost/#he-thong`) nên tải lại vẫn giữ. Hai tab đầu cho người quản lý, tab Hệ thống cho phần kỹ thuật.
 POS là màn hình quầy dạng phiếu. Các kịch bản bên dưới viết từ trước vòng 4 gọi tên chỗ cũ:
@@ -338,6 +340,7 @@ Quy ước:
 | D-19 | Không đọc được `api/overview` qua mọi cổng | ngay | đỏ | dải `#conn-error` như cũ, thêm "từ …" · ~trang thấy | — | đọc lại được | có | mọi nginx (hoặc bản sao đang mở thẳng) chết |
 | D-20 | Đọc đơn điệu: bản sao X trả lời cũ hơn số đang hiện | ngay | vàng | dải `#mono` như cũ ("Bản sao B trễ 5 sự kiện ở CN2"), thêm "từ ~…" | — | phản hồi của X được nhận lại | không | K11, K4 |
 | D-21 | `/cn<N>/api/status` có `db`, CSDL đang nối là primary và không có standby `streaming` (vòng 7) | 2 lần làm mới | async: vàng; sync: **đỏ** | async: "CSDL CN2 không có standby: mất primary lúc này là mất dữ liệu"; sync: "CSDL CN2 chạy đồng bộ mà không có standby: lượt bán đang treo (make sync-mode N=b MODE=async)" · ~trang thấy | — | standby `streaming` lại | không | K10a (sau promote, trước rejoin), K10b |
+| D-22 | Có bản sao có `last_dead_letter_at` trong 5 phút gần nhất (vòng 8; `digest` mọi bản sao, mở thẳng: của bản sao đó) | 5 phút | vàng | "Bản sao A, B, C bỏ qua n thông điệp hỏng trên Redpanda (dead_letter)" (một dòng cho mọi bản sao, n = số lớn nhất) · `last_dead_letter_at` sớm nhất trong các bản sao còn trong 5 phút | — | 5 phút sau thông điệp hỏng mới nhất (tổng số vẫn ở tab Hệ thống) | có | bơm thông điệp hỏng bằng `rpk topic produce` (mục "Thông điệp hỏng") |
 
 **POS.** Dải trạng thái `#link` dưới tên chi nhánh thành danh sách cảnh báo (thay cho `#link` và `#note` cũ), xếp
 như dashboard; không có cảnh báo thì như cũ ("Mọi lượt bán đã gửi lên trung tâm" / "Đang gửi n sự kiện"). POS không
@@ -368,7 +371,7 @@ giây tính từ lúc gây lỗi, đo 27/11/2026, 3 node một máy):
 | K3 | "Bản sao B không liên lạc được" (giây 6), "CN2 nghi ngờ" (11), rồi một dòng đỏ "Máy B mất liên lạc (bản sao B, CN2)" kéo theo broker B, gossip, CN2 (15). Có lần cổng A chờ phân giải `replica-b` quá 4 giây nên trang tự chuyển sang cổng 8012 (phía B bị cô lập): thanh bên ghi đã chuyển, dải thấy "Bản sao A, C không liên lạc được" | `:8010`: đỏ "Bản sao B không đọc được Redpanda; đang đối soát thẳng với chi nhánh", "CN1, CN3 nghi ngờ", "Gossip B → A / B → C lỗi", "CN2: n sự kiện chờ gửi (theo heartbeat)". POS `:8011`: "Bản sao máy A, C mất liên lạc", "n sự kiện chưa gửi", rồi đỏ "Gửi lên Redpanda: lỗi từ …" | K4 |
 | K4 | "Máy B mất liên lạc" tắt 2–3 giây sau `heal`; ≤ 15 giây còn lẻ "Gossip … lỗi", "CN2 mất liên lạc", "Bản sao B không đọc được Redpanda" (mỗi kênh tự thử lại theo chu kỳ riêng), "CN2 đang phục hồi" vài giây; nhật ký đủ dòng bắt đầu, kết thúc | POS: "Chi nhánh đang phục hồi" rồi "Mọi lượt bán đã gửi" sau ~10 giây | — |
 | K7a | "Broker B không chạy (cụm còn 2/3)" ở giây ~43 (chờ 30 giây vì metadata chập chờn) | — | tắt 7 giây sau khi bật broker |
-| K7b, K9 | Một dòng đỏ "Cụm Redpanda mất đa số …; đang đối soát thẳng với chi nhánh" ở giây 17–23, kéo theo relay, outbox | POS: "n sự kiện chưa gửi" (11), đỏ "Gửi lên Redpanda: lỗi từ …" (15) | POS hết sau ~9 giây; dashboard sau ~55–60 giây (sink đọc lại chậm, `docs/plan.md` mục 6), có lúc chuyển thành từng "Bản sao X không đọc được Redpanda" rồi tắt |
+| K7b, K9 | Một dòng đỏ "Cụm Redpanda mất đa số …; đang đối soát thẳng với chi nhánh" ở giây 17–23, kéo theo relay, outbox | POS: "n sự kiện chưa gửi" (11), đỏ "Gửi lên Redpanda: lỗi từ …" (15) | POS hết sau ~9 giây; dashboard sau ~55–60 giây khi đo ở vòng 6b (sink đọc lại chậm); từ vòng 8 (`session.timeout.ms=10000`) sink đọc lại sau ~14 giây, có lúc chuyển thành từng "Bản sao X không đọc được Redpanda" rồi tắt |
 | K7c | Qua cổng 8012: "Bản sao A không liên lạc được" (5), rồi đỏ "Máy A mất liên lạc" (14). Qua cổng A: "Bản sao B, C không liên lạc được", "CN2, CN3 nghi ngờ", đỏ "Bản sao A không đọc được Redpanda", "CN1 gửi lên Redpanda lỗi" | POS `:8001`: "Bản sao máy B, C mất liên lạc", đỏ "Gửi lên Redpanda: lỗi" | ≤ 15 giây sau `heal` |
 | K8, K11 | "Sink bản sao B dừng (kiểm lần cuối …)" kéo theo "lệch dữ liệu" (14); dải vàng "Bản sao B trễ 5 sự kiện ở CN2 (từ ~…)" | `:8010`: "Sink bản sao B dừng" | 5 giây sau khi bật sink; dải đọc đơn điệu hết khi gossip vá |
 | K13 | "Cổng vào localhost không trả lời, đã chuyển sang localhost:8012" (1) | POS qua cổng: cùng cảnh báo | 5 giây sau khi bật nginx A (dò cổng); trang vẫn ở cổng mới |
@@ -808,6 +811,13 @@ Mở sẵn: dashboard qua cổng vào, tab **Hệ thống**, bảng kỹ thuật
   Bật lại thì về "Hoạt động" trong vài giây. `docker kill` không bị `restart: unless-stopped` tự bật lại.
 - Biến thể: chỉ góc nhìn của A về CN2 đi "nghi ngờ" rồi "mất"; B, C vẫn "sống"; **kết luận vẫn "sống" ở cả ba bản
   sao**, kể cả dashboard mở thẳng bản sao A (`localhost:8000`). POS CN2 có chip "Bản sao máy A: mất liên lạc".
+- POS qua cổng vào (`localhost/cn2/`) ở bước 1, **đổi từ vòng 8**: trước đây lời gọi quá 4 giây làm POS chuyển cổng vòng
+  quanh 3 cổng (cổng nào cũng tới đúng chi nhánh đang treo) và không bao giờ vào chế độ chờ. Nay POS dò
+  `/lb/gateways.json` trước: cổng còn trả lời thì không chuyển, toast "Chi nhánh trả lời chậm (quá 4 giây); cổng vào …
+  vẫn sống nên không chuyển cổng", P-04 "Không gọi được chi nhánh (chi nhánh không trả lời trong 4 giây, cổng vào vẫn
+  sống …)", rồi ghi hộ khi đa số kết luận OFFLINE, như bước 2. `unpause` thì chi nhánh RECOVERING, áp các lượt ghi hộ.
+  Lượt bán gửi đúng lúc pause nằm chờ trong hàng đợi TCP của chi nhánh và có thể được ghi sau `unpause`; POS đã giữ
+  `request_id` và ghi hộ cùng mã, nên chi nhánh áp lại thì ra `replayed`, không trừ hai lần (PT-08).
 
 **Nói:** Timeout không phân biệt được chậm với chết (mô hình bất đồng bộ, không đặt được giới hạn trên cho độ trễ).
 Vì vậy mỗi bản sao chỉ **nghi ngờ** theo góc nhìn của mình, và hệ chỉ **kết luận** OFFLINE khi đa số bản sao, tính
@@ -883,6 +893,50 @@ không đổi, vẫn 5 dòng; 3 dấu vân tay khớp. Biến thể REJECTED: m�
 (mã 8) vẫn áp; tồn mã 11 vẫn 2. Biến thể hai nơi cùng ghi: POS cổng A ghi hộ sau 15 giây kể từ `cut`; sau `heal`, chi
 nhánh RECOVERING ở giây 4, lượt thừa REJECTED, ONLINE ở giây 8,4; 3 dấu vân tay khớp.
 
+### Thông điệp hỏng trên Redpanda (dead letter, vòng 8, PT-06)
+
+Trước vòng 8, một thông điệp không phải JSON đúng dạng làm sink chết, khởi động lại, đọc lại đúng thông điệp đó, chết
+tiếp: đồng bộ qua Redpanda của bản sao đó dừng mãi.
+
+**Làm** (một máy):
+1. Bơm một thông điệp hỏng: `printf '{hỏng\n' | docker exec -i minigo-a-redpanda-1 rpk topic produce inventory.movement -k 2:1`
+   (thêm một thông điệp thiếu trường: `printf '{"branch_id":2}\n' | docker exec -i minigo-a-redpanda-1 rpk topic produce inventory.movement -k 2:1`).
+2. Bán vài đơn ở `localhost:8011`.
+3. Xem: `docker exec minigo-a-replica_db-1 psql -U app -d kho -c "SELECT dead_letter_id, kafka_partition, kafka_offset,
+   reason, left(error, 60) AS error, convert_from(raw, 'UTF8') AS raw, received_at FROM dead_letter ORDER BY 1"`
+   (`raw` không phải UTF-8 thì bỏ `convert_from`, xem dạng hex). `docker inspect -f '{{.RestartCount}}' minigo-a-sink-1`.
+
+**Thấy:** cả 3 bản sao mỗi bản một dòng `dead_letter` cho mỗi thông điệp hỏng (mỗi bản sao một consumer group), `reason`
+`invalid_json` / `invalid_event`; log sink "THÔNG ĐIỆP HỎNG phân hoạch … offset …: ghi vào dead_letter, bỏ qua";
+`RestartCount` không tăng; các đơn bán sau vẫn tới, 3 dấu vân tay khớp. Dashboard: D-22 vàng "Bản sao A, B, C bỏ qua 1
+thông điệp hỏng trên Redpanda (dead_letter)" trong 5 phút; tab Hệ thống, thẻ đồng bộ "… 1 thông điệp hỏng (dead_letter,
+lần cuối …)".
+
+**Mất CSDL bản sao không phải thông điệp hỏng:** `docker stop minigo-a-replica_db-1`, bán vài đơn, chờ 10 giây,
+`docker start minigo-a-replica_db-1`. Log sink A "Mất CSDL bản sao …; đọc lại phân hoạch … offset …" rồi "Có lại CSDL
+bản sao, áp tiếp"; `RestartCount` không tăng, `dead_letter` không thêm dòng, bản sao A khớp lại.
+
+Không có lệnh phát lại: thông điệp hỏng không tự lành. Sự kiện thật bị CSDL từ chối (`apply_error`) làm ô đó lệch
+(`docs/spec.md` mục 6).
+
+### Đo HA bằng `make chaos-check` (vòng 8)
+
+`make chaos-check` (hoặc `K="k7b k9"`) chạy trên 3 node một máy đang chạy sạch (nên `make local-reset` trước; script
+không tự reset), khoảng 15–20 phút. Thứ tự: cut/heal B (K3, K4), K7a, K7b, K9, K8, K13 (kill nginx A), K14 (pause CN2),
+K15 (giết `branch_api` và primary CSDL B), K10a (đồng bộ, giết primary, `promote`, rồi `rejoin`, về async). Trước mỗi
+kịch bản: mọi container chạy, 3 standby streaming ở async, 3 dấu vân tay bằng dấu vân tay tính từ chính 3 chi nhánh; CN2
+được nhập thêm hàng nếu mã nào dưới 150. Trong lúc chạy đừng thao tác tay trên hệ.
+
+Đọc bảng (`chaos-results/chaos-<giờ>.md`, cột theo thứ tự):
+- **Phát hiện**: từ lúc gây lỗi tới khi server thấy (bản sao A kết luận CN2 OFFLINE; sink A mất broker). "-" là kịch
+  bản không có tín hiệu riêng (hệ tự chịu, hoặc người vận hành tự biết như K10a).
+- **Quầy không bán được**: tiến trình bán ở CN2 (thẳng `:8011`, hoặc qua cổng A `/cn2/` với ghi hộ như POS ở K13–K15).
+- **Dashboard qua cổng vào không xem được**: `GET /api/overview` qua cổng A, lỗi thì sang cổng kế như trang.
+- **Khớp lại sau**: từ lúc phục hồi tới khi 3 bản sao bằng 3 chi nhánh. **Sink đọc tiếp** (K7b, K9): từ lúc bật lại
+  broker tới khi sự kiện bán lúc mất broker có trong `event_log` cả 3 bản sao.
+- **Mất**: lượt đã báo thành công mà không có trong sổ cái CN2 (hay `handoff_rejected`); phải là 0.
+Số chính thức và bảng HA theo tầng ở `docs/tests.md` mục 4.
+
 ## 6. Câu hỏi thường gặp khi bảo vệ
 
 | Câu hỏi | Từ khoá | Trả lời ngắn |
@@ -893,6 +947,7 @@ nhánh RECOVERING ở giây 4, lượt thừa REJECTED, ONLINE ở giây 8,4; 3 
 | Sao người dùng không cần biết IP từng máy? | Trong suốt vị trí | Nginx là cổng vào, tự chọn bản sao và chia tải; ba nginx giống hệt nhau nên vào máy nào cũng thấy cả hệ. |
 | Hệ có HA không? Còn điểm chết duy nhất nào? | Sẵn sàng cao, failover phía client, bộ phát hiện lỗi, đa số (quorum) | Bỏ được ở các tầng: broker là cụm 3 (K7a), bản sao trung tâm có 3 và nginx chia tải (K3), **cổng vào** có 3 nginx, trang đang mở tự chuyển cổng như `bootstrap.servers` của Kafka (K13). Phát hiện chi nhánh chết bằng timeout nên không phân biệt chậm với chết (K14); để không kết luận sai khi chỉ một bản sao mất liên lạc, chỉ coi OFFLINE khi **đa số 2/3 bản sao** cùng thấy (PT-13), bản sao bị cô lập chỉ "nghi ngờ". Còn lại: CSDL chi nhánh có standby nhưng chuyển primary bằng tay (`make promote`, K10a; trong lúc đó ghi hộ là lớp thứ hai, K15), primary và standby chung một máy; trang mở mới khi cổng quen thuộc đã chết phải tự gõ cổng khác (production: DNS nhiều địa chỉ hoặc VIP). Một máy vẫn là một miền lỗi. |
 | Chi nhánh sập thì sao? | Ghi hộ (hinted handoff, store-and-forward), RECOVERING, chọn A trong CAP | Quầy mở qua cổng vào vẫn bán (K15): đa số bản sao kết luận OFFLINE thì POS gửi lượt bán lên **một** bản sao, bản sao kiểm "tồn tạm tính" và giữ hộ. Chi nhánh bật lại ở RECOVERING, **tự kéo** ghi hộ về (bản sao không ghi vào CSDL chi nhánh), áp đúng một lần nhờ `request_id`, theo `handoff_id` (không dựa vào đồng hồ), xong mới bán mới (PT-14). Lượt không đủ tồn thật thành REJECTED và hiện trên POS, dashboard. Giá phải trả: mạng chia cắt thì hai nơi cùng ghi, có thể bán quá tồn, chỉ biết lúc áp lại; cách triệt để là lease kèm fencing token. |
+| Một thông điệp hỏng trên Redpanda có làm dừng đồng bộ không? | Dead letter queue, PT-06 | Không (vòng 8): sink ghi thông điệp hỏng vào bảng `dead_letter` (phân hoạch, offset, nội dung thô, lý do) rồi commit qua; dashboard báo D-22. Mất CSDL bản sao thì khác: đó là lỗi tạm thời, sink không commit mà đọc lại đúng offset đó, không nuốt sự kiện. |
 | Trung tâm sập thì cửa hàng có sập không? | Tách rời qua broker | Chi nhánh và trung tâm nói chuyện qua Redpanda, không cần chạy cùng lúc. |
 | Redpanda gặp sự cố thì xử lý thế nào? | Phòng, chống, phục hồi | **Phòng**: cụm 3 broker, RF=3, mất 1 broker tự bầu leader mới (K7a). **Chống**: mất đa số thì quầy vẫn bán, outbox giữ sự kiện, POS và dashboard báo "đồng bộ dừng từ HH:MM:SS" (K7b). Mất đa số quá 15 giây thì bản sao **đối soát thẳng với chi nhánh** qua API (chỉ đọc), số tồn vẫn đúng (K9). **Phục hồi**: có lại đa số thì relay gửi bù, sink đọc tiếp từ offset, không ai làm gì (K7b, K7c). Mất hẳn dữ liệu broker: số tồn dựng lại từ bản sao khác (gossip, K8) hoặc từ chi nhánh (đối soát, K9); chỉ mất nhật ký các sự kiện chưa kịp đọc. Redpanda là đường nhanh, không phải nguồn sự thật: nguồn sự thật là sổ cái chi nhánh. |
 | ReplicaA và ReplicaB trao đổi thông tin bằng cơ chế gì? | Nhân bản máy trạng thái qua log chung; gossip (anti-entropy); CRDT theo từng ô | Ba kênh, một luật merge. (1) Gián tiếp: cùng đọc một log trên Redpanda (mỗi bên một consumer group), áp lũy đẳng nên ra cùng trạng thái. (2) Trực tiếp: mỗi 10 giây gọi `/api/digest` của nhau; dấu vân tay lệch ở 2 lần kiểm liên tiếp thì kéo `/api/snapshot` và vá ô còn thiếu (K8). (3) Mất broker thì mỗi bên đọc thẳng chi nhánh (K9). Luật "`movement_id` lớn hơn thắng" theo từng ô giao hoán, lũy đẳng, nên đến từ kênh nào, theo thứ tự nào cũng hội tụ (PT-10). |
@@ -968,6 +1023,7 @@ Lệnh make (chạy từ gốc repo, trong Git Bash hoặc shell Linux/macOS; đ
 | `make rejoin N=b` | Đưa CSDL đã bị fence quay lại làm standby (`pg_basebackup` từ primary mới; xoá dữ liệu cũ của nó) |
 | `make backup N=b` | `pg_dump` primary hiện tại vào `backups/<node>-<giờ>.dump` (không commit) |
 | `sh scripts/k10.sh sell b 60`, `sh scripts/k10.sh verify b` | Bán liên tục ghi `request_id` vào `.k10-b.log`; đối chiếu với `stock_movement` sau promote (K10a, K10b) |
+| `make chaos-check` | Một máy (vòng 8, `scripts/chaos-check.sh`): tự chạy 9 kịch bản (cut/heal, K7a, K7b, K9, K8, K13, K14, K15, K10a), sau mỗi kịch bản so 3 dấu vân tay với dấu vân tay tính từ chính 3 chi nhánh, đo thời gian gián đoạn, in ĐẠT / KHÔNG ĐẠT; lưu bảng vào `chaos-results/chaos-<giờ>.md` (không commit). `K="k7b k9"` chạy một phần. Không tự reset: hệ phải đang chạy sạch (nên `make local-reset` trước) |
 
 Các lệnh `up`, `down`, `reset`, `ps`, `logs` đọc `.env` ở gốc repo; dùng file khác: `make up ENV_FILE=infra/env/may-b.env`.
 

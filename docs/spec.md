@@ -13,7 +13,9 @@ Một chuỗi cửa hàng tiện lợi có nhiều chi nhánh ở nhiều thành
 
 | Tính chất | Cơ chế trong hệ thống | Kịch bản (`demo.md`) |
 |---|---|---|
-| Trong suốt vị trí (location transparency) | Nginx là cổng vào duy nhất, chia yêu cầu cho các bản sao | K2 |
+| Trong suốt vị trí (location transparency) | Một địa chỉ cổng vào (nginx ở mọi node, cấu hình giống hệt): vào cổng nào cũng tới mọi bản sao (chia lần lượt) và mọi chi nhánh (`/cnX/`) | K2 |
+| Cổng vào không có điểm chết duy nhất | Trang đang mở biết mọi cổng (`/lb/gateways.json`), cổng chết thì tự gọi cổng kế tiếp; POS dò cổng trước khi chuyển để không nhầm "chi nhánh chậm" với "cổng chết" (vòng 8) | K13 |
+| Phát hiện lỗi, kết luận theo đa số | Mỗi bản sao tự đánh giá chi nhánh theo tuổi heartbeat (ONLINE / SUSPECT / OFFLINE); chỉ kết luận OFFLINE khi đa số bản sao cùng thấy (PT-13) | K14 |
 | Chịu lỗi, chuyển đổi khi lỗi (fault tolerance, failover) | Mỗi máy một bản sao trung tâm; nginx bỏ qua bản sao chết | K3 |
 | Tự phục hồi (self-healing) | Outbox giữ sự kiện, Redpanda giữ vị trí đọc, nginx tự thử lại | K4 |
 | Đồng bộ dữ liệu (data consistency) | Sự kiện đi qua Redpanda tới mọi bản sao; so bằng dấu vân tay | K1, K4 |
@@ -26,6 +28,8 @@ Một chuỗi cửa hàng tiện lợi có nhiều chi nhánh ở nhiều thành
 | Chi nhánh sập vẫn bán (hinted handoff, store-and-forward) | POS ghi hộ lượt bán lên một bản sao khi đa số kết luận chi nhánh OFFLINE; chi nhánh khởi động lại ở RECOVERING, tự kéo về áp đúng một lần theo thứ tự, lượt vượt tồn thật thành REJECTED và hiện ra (PT-14) | K15 |
 | Nhân bản CSDL chi nhánh, chuyển primary (replication, failover, fencing) | Mỗi node một standby (streaming replication của Postgres). Mất primary: `make promote` fence primary cũ rồi nâng standby; chi nhánh tự nối sang qua chuỗi nhiều host. Đồng bộ (`synchronous_commit=on`): không mất lượt bán đã báo thành công (PT-12); mặc định bất đồng bộ (PACELC: chọn độ trễ thấp và quầy không treo, RPO > 0) | K10a, K10b, K10c |
 | Quan sát được đường đi của dữ liệu | Sơ đồ topology sống; truy vết một sự kiện qua chi nhánh, broker (timestamp Kafka), từng bản sao | K12, K1–K9 trên giao diện |
+| Thông điệp hỏng không làm dừng đồng bộ (dead letter) | Sink ghi thông điệp hỏng vào `dead_letter` rồi commit qua; lỗi CSDL tạm thời thì đọc lại đúng offset đó (PT-06, vòng 8) | `docs/demo.md` mục "Thông điệp hỏng" |
+| Có HA không, trả lời bằng số | `scripts/chaos-check.sh` gây lỗi từng tầng, đo phát hiện, gián đoạn, phục hồi, lượt mất (vòng 8) | `docs/tests.md` mục 4 |
 
 ## 3. Kiến trúc
 
@@ -60,7 +64,9 @@ dừng" (PT-11). Riêng máy A chạy thêm nhóm **core**: `console`, `topic-in
 mọi bản sao (chia lần lượt) và mọi chi nhánh (`/cnX/`). Tên phân giải động (`resolve`), nên nginx khởi động được cả khi
 node khác chưa chạy hay đang mất mạng. Dashboard và POS đang mở đọc danh sách cổng vào (`GATEWAYS`, qua
 `/lb/gateways.json`) một lần lúc mở trang; cổng đang dùng không trả lời (lỗi mạng, quá 4 giây; dashboard thêm 502–504)
-thì gọi ngay cổng kế tiếp, khác origin nên nginx bật CORS. Giống `bootstrap.servers` của Kafka: client biết nhiều địa
+thì gọi ngay cổng kế tiếp, khác origin nên nginx bật CORS. Từ vòng 8, POS dò `GET <cổng>/lb/gateways.json` (chờ 2 giây)
+trước khi chuyển: cổng còn trả lời nghĩa là chi nhánh phía sau chậm (`docker pause`, K14), POS báo chậm, không chuyển
+cổng, lỗi được tính như chi nhánh lỗi (đi đường chờ rồi ghi hộ khi đa số kết luận OFFLINE). Giống `bootstrap.servers` của Kafka: client biết nhiều địa
 chỉ, tự thử lần lượt. POS chuyển cổng giữa chừng một lượt bán thì dòng đó giữ `request_id`, gửi lại qua cổng mới không
 trừ hai lần (PT-08). Không tự quay về cổng cũ khi nó sống lại.
 
@@ -127,7 +133,6 @@ mở transaction ghi.
 | `KAFKA_BROKERS` | `.env`, giống nhau ở mọi file | `relay`, `sink`, `console`, `topic-init` | Cả ba broker, cổng `19092`, cùng host và thứ tự với `BROKER_SEEDS`: `100.64.0.1:19092,100.64.0.2:19092,100.64.0.3:19092`; một máy: `redpanda-a:19092,redpanda-b:19092,redpanda-c:19092` |
 | `REPLICA_URLS` | `.env` | `branch_api`, `replica_api` | Mọi bản sao: `A=http://replica_api:8000,B=http://100.64.0.2:8000,C=...`; một máy: `A=http://replica-a:8000,...`. Chi nhánh gửi heartbeat tới tất cả; bản sao gossip với các bản sao còn lại (bỏ dòng trùng `NODE_NAME`) |
 | `BRANCH_URL` | `.env`, riêng từng máy | `branch_api` | Địa chỉ POS của chính chi nhánh này, nhìn từ máy khác; gửi kèm heartbeat để bản sao đối soát khi mất broker. Máy thật: `http://100.64.0.2:8001` (IP overlay của chính máy, cổng host); một máy: `http://branch-b:8000` |
-
 | `ROLE` | `infra/compose.yml` | mọi tiến trình Python | `branch` hoặc `replica` |
 | `DATABASE_URL` | `infra/compose.yml` | mọi tiến trình Python | CSDL của chính tiến trình. Chi nhánh (vòng 7): chuỗi nhiều host `postgresql://app:${DB_PASSWORD}@branch_db:5432,branch_db_standby:5432/kho?target_session_attrs=read-write&connect_timeout=3` (libpq thử lần lượt, chỉ nhận host đang là primary); bản sao: `postgresql://app:${DB_PASSWORD}@replica_db:5432/kho` |
 | `DB_PASSWORD` | máy thật: `.env`; một máy: `infra/env/local-secrets.env` (không commit, `make local-up` tự sinh lần đầu) | compose (Postgres, `DATABASE_URL`) | Mật khẩu user `app` của mọi CSDL (vòng 7). Thiếu thì compose dừng với "Chưa đặt DB_PASSWORD". Mẫu: `infra/env/secrets.env.example` |
@@ -221,6 +226,19 @@ có CSDL lại (vòng 6, không đổi code); ghi hộ là lớp bảo vệ th�
 
 ## 6. Giới hạn
 
+Bảng "có HA không, ở tầng nào, phát hiện và phục hồi sau bao lâu, mất gì, còn điểm chết nào" kèm số đo của
+`scripts/chaos-check.sh` nằm ở `docs/tests.md` mục 4. Các giới hạn dưới đây là phần giải thích.
+
+- **Chế độ một máy: phân giải tên mất ~8 giây khi cut** (vòng 6, 6b). Sau `make cut N=b`, nginx A, C gọi tên đã bị gỡ
+  khỏi `minigo-wan` (`branch-b`, `replica-b`) thì DNS của Docker mất ~8 giây mới báo không có. Trong lúc đó lời gọi
+  qua cổng A tới phía B quá 4 giây: dashboard có lần tự chuyển sang cổng 8012 (phía B bị cô lập), POS qua cổng A trước
+  vòng 8 chuyển sang cổng B và bán tại chỗ. Muốn thấy "hai nơi cùng ghi" ở chế độ một máy phải dừng thêm nginx B (K15
+  biến thể). Máy thật không có hiện tượng này (rút mạng máy B thì trình duyệt máy khác cũng mất cổng B). Relay, sink,
+  `replica_api`, `branch_api` đã đặt `dns_opt timeout:1`; nginx dùng resolver của Docker (`valid=5s`), không đặt được
+  thời gian chờ ngắn hơn cho tên không còn.
+- **Dashboard vẫn chuyển cổng khi quá 4 giây** (vòng 8). Chỉ POS dò cổng trước khi chuyển. Mọi bản sao phía sau cùng
+  chậm thì dashboard có thể chuyển cổng dù cổng còn sống; D-18 không báo nhầm (chỉ báo khi dò cổng lỗi), thanh bên vẫn
+  ghi đã chuyển. Không gây sai số vì mọi cổng giống hệt nhau.
 - **Cổng vào chỉ tự chuyển cho trang ĐANG MỞ** (vòng 5, K13). Mở trang mới khi cổng quen thuộc đã chết thì người
   dùng vẫn phải tự gõ địa chỉ cổng khác (`http://<IP máy B>/`). Bản production dùng một tên DNS trỏ nhiều địa chỉ
   (nhiều bản ghi A, hoặc VIP/anycast trước các nginx) để cả lần mở đầu cũng không phụ thuộc một máy; ghi vào "kiến
@@ -235,12 +253,19 @@ có CSDL lại (vòng 6, không đổi code); ghi hộ là lớp bảo vệ th�
 - **Cụm broker chịu được mất 1 trong 3 broker** (K7a). Mất đa số (2/3) thì đồng bộ dừng cho tới khi có lại đa số;
   quầy vẫn bán, outbox giữ sự kiện, POS và dashboard báo "đồng bộ dừng"; sau 15 giây bản sao đối soát thẳng với
   chi nhánh nên số tồn vẫn đúng, dashboard ghi "đang đối soát thẳng với chi nhánh" (K7b, K9). Trong lúc bầu leader mới (vài giây)
-  dashboard có thể báo "đồng bộ dừng" ngắn rồi tự hết.
+  dashboard có thể báo "đồng bộ dừng" ngắn rồi tự hết. Có lại đa số thì sink đọc tiếp sau ~14 giây (vòng 8,
+  `session.timeout.ms=10000`; với mặc định 45 giây là 55–91 giây khi mất broker lâu hơn ~45 giây), số tồn không phải
+  chờ vì đã đối soát.
 - **Chỉ có 2 máy thật thì broker vẫn là điểm chết**: Redpanda chỉ nhận RF lẻ và cụm 2 broker không chịu được lỗi
   nào, nên chỉ máy A chạy broker, RF=1 (`docs/demo.md` mục 2).
 - **Mất dữ liệu broker** (xoá volume, hỏng đĩa trên đa số broker): sự kiện bản sao chưa kịp đọc mất hẳn khỏi
   Redpanda, nhưng **số tồn** vẫn được dựng lại: gossip lấy từ bản sao đã đọc kịp, đối soát lấy từ chi nhánh. Phần
   không dựng lại được là **nhật ký** (`event_log`) của các sự kiện đó.
+- **Sự kiện thật bị CSDL bản sao từ chối thì ô đó lệch** (vòng 8, `apply_error`). Sink ghi thông điệp vào `dead_letter`
+  rồi commit qua để không kẹt mãi; nếu đó là một sự kiện thật (ví dụ mã hàng có ở chi nhánh mà danh mục `product` của
+  bản sao chưa có) thì ô đó ở bản sao không đổi theo, dấu vân tay lệch chi nhánh. Đối soát và gossip cũng không vá được
+  vì cùng ghi vào `inventory_snapshot` có khoá ngoại tới `product`, cùng bị từ chối. Thấy được qua D-22 và bảng
+  `dead_letter`; sửa bằng tay (bổ sung danh mục, rồi `rpk group seek` để đọc lại). Không có lệnh phát lại.
 - **Ô vá qua gossip hoặc đối soát không có dòng `event_log`**: ta chỉ biết số tồn mới nhất của ô, không biết các lượt
   bán ở giữa. Hệ quả: danh sách "Sự kiện vừa nhận" thiếu các lượt đó cho tới khi sink nhận được (nếu còn trên
   Redpanda); `processed` của bản sao đã lỡ sự kiện thấp hơn bản sao khác **mãi mãi** (K8), dù dấu vân tay khớp.
@@ -346,7 +371,7 @@ dòng ở đây trước khi code.
 | PT-03 | Relay chỉ đánh dấu `sent_at` sau khi Redpanda xác nhận mọi thông điệp của lô (at-least-once) | `relay_batch` (`api/services/branch.py`), gọi từ `api/workers/relay.py` |
 | PT-04 | Áp sự kiện lũy đẳng: khoá `(branch_id, movement_id)` | `apply_event` |
 | PT-05 | Chịu lệch thứ tự: snapshot chỉ ghi đè khi `movement_id` lớn hơn; không so thứ tự bằng đồng hồ | `apply_event` |
-| PT-06 | Sink ghi CSDL xong rồi mới commit offset | `api/workers/sink.py` |
+| PT-06 | Sink ghi CSDL xong (sự kiện, hoặc thông điệp hỏng vào `dead_letter`, vòng 8) rồi mới commit offset; lỗi CSDL tạm thời thì không commit, đọc lại đúng offset đó | `api/workers/sink.py`, `handle_message`, `record_dead_letter` (`api/services/replica.py`) |
 | PT-07 | Bản sao chỉ đọc: không ghi về chi nhánh, không gọi thẳng CSDL chi nhánh | `api/services/replica.py`; đối soát chỉ `GET /api/snapshot` (`api/workers/gossip.py`), chi nhánh trả bằng một câu `SELECT` (`snapshot` trong `api/services/branch.py`) |
 | PT-08 | Nginx chỉ tự thử lại yêu cầu idempotent; lệnh bán chống trừ hai lần bằng `request_id` | nginx, `_change_stock` |
 | PT-09 | Không bán lố tồn: trừ bằng một câu `UPDATE` có điều kiện `qty_on_hand + delta >= 0` | `_change_stock` |

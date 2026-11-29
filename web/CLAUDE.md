@@ -24,8 +24,9 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
 - Cổng vào (vòng 5): nginx chạy ở mọi node. Mở qua nginx thì trang đọc `/lb/gateways.json` một lần; cổng đang dùng
   không trả lời thì gọi cổng kế tiếp (`gateList`, `nextGate`; khác origin, nginx bật CORS), không tự quay về. Dashboard:
   mọi lời gọi đi qua `getJSON` → `url()` (còn ở cổng đầu thì URL giữ nguyên), `api/overview` chờ tối đa 4 giây,
-  chuyển cổng khi lỗi mạng, quá giờ hay 502–504; thanh bên ô "Cổng vào". POS: mọi lời gọi qua `call()` (chờ 4 giây,
-  chuyển cổng khi lỗi mạng hay quá giờ), URL = `apiUrl(cổng, posPrefix(pathname), "api/sale")`; mở thẳng chi nhánh
+  chuyển cổng khi lỗi mạng, quá giờ hay 502–504; thanh bên ô "Cổng vào". POS: mọi lời gọi qua `call()` (chờ 4 giây;
+  lỗi mạng hay quá giờ thì dò `/lb/gateways.json` của cổng đó trước, vòng 8: dò được là chi nhánh chậm, không chuyển,
+  lỗi tính vào `fails`, P-04 ghi "cổng vào vẫn sống"; dò lỗi mới chuyển, `switchGate`), URL = `apiUrl(cổng, posPrefix(pathname), "api/sale")`; mở thẳng chi nhánh
   thì không có tiền tố, như cũ. Lượt bán lỗi giữa chừng giữ `request_id` (PT-08), không tự gửi lại POST.
 - Ghi hộ (vòng 6, PT-14), chỉ khi mở qua nginx: `refresh()` lỗi `HANDOFF_AFTER_FAILS` (2) lần liên tiếp thì hỏi
   `/replica/<X>/api/nodes` (đúng bản sao sẽ ghi hộ). Chế độ `posMode(fails, verdict, recovery.state)`: `local`,
@@ -42,13 +43,13 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   chưa đủ đa số". `alive` (góc nhìn riêng của bản sao đang trả lời) vẫn dùng cho nhãn "số cũ" và sơ đồ.
 - Logic thuần (`compareViews`, `relayEdge`, `sinkEdge`, `brokerState`, `gossipEdge`, `branchState`, `alertsFrom`,
   `sortAlerts`, `trackAlerts`, `gateList`, `nextGate`, `handoffTotals`, `handoffText`; POS `settle`, `match`, `posPrefix`,
-  `apiUrl`, `gateList`, `nextGate`, `posMode`, `branchFromPrefix`, `posAlerts`, `loadAcked`, `ackRejected`) nhận `now` hoặc
+  `apiUrl`, `gateList`, `nextGate`, `switchGate`, `posMode`, `branchFromPrefix`, `posAlerts`, `loadAcked`, `ackRejected`) nhận `now` hoặc
   dữ liệu làm tham số, kiểm bằng `?selftest=1` (chạy tay trong trình duyệt, không nằm trong `make check`). Thêm logic
   thì thêm `check(...)`.
 - Màu và font đặt bằng biến CSS ở `:root`.
 - Màn hình hẹp: cột grid chứa bảng phải là `minmax(0, 1fr)` (không dùng `1fr` trần), bảng rộng cuộn trong
   `.table-wrap`; nếu không, bảng `white-space: nowrap` kéo cả trang tràn ngang. Kiểm ở cỡ 375px.
-- Cảnh báo (vòng 6b, danh mục D-01..D-20, P-01..P-10 ở `docs/demo.md` mục 5): dashboard `alertsFrom(input, now)` tính
+- Cảnh báo (vòng 6b, danh mục D-01..D-22, P-01..P-11 ở `docs/demo.md` mục 5): dashboard `alertsFrom(input, now)` tính
   cảnh báo gốc từ overview, digest mọi bản sao, `/cn<N>/api/status`, dò cổng; mỗi sự cố một id cố định, hệ quả (`parent`)
   gộp vào "kéo theo"; `trackAlerts(state, alerts, now)` chống nháy (`ALERT_CONFIRM`), mốc "từ" (server, hoặc "~" trang
   thấy), `hold`/`ttl`, nhật ký sự cố (`localStorage` `minigo.incidents`, thẻ "Nhật ký sự cố" ở tab Hệ thống). Dải
@@ -56,7 +57,9 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   (`GET <cổng>/lb/gateways.json`). POS: `posAlerts(ctx, now, seen)` vẽ vào `#link` (thay cho `#note` cũ), "Đã biết" cho
   lượt ghi hộ bị từ chối (`loadAcked`, `ackRejected`, `localStorage` `minigo.rejectedAck`). Thêm cảnh báo: thêm dòng danh
   mục, thêm `check` trong selftest, không gọi mạng trong hàm thuần. Vòng 7: D-21 (`standby:<N>`), P-11 (`standby`) từ
-  `status.db`: primary không có standby `streaming`; vàng khi async, đỏ khi sync (lượt bán treo).
+  `status.db`: primary không có standby `streaming`; vàng khi async, đỏ khi sync (lượt bán treo). Vòng 8: D-22 (`deadletter`)
+  từ `dead_letters`, `last_dead_letter_at` trong digest: thông điệp hỏng trong 5 phút, một dòng cho mọi bản sao; tổng số
+  ở thẻ đồng bộ tab Hệ thống.
 - Tab Sự kiện xếp theo lúc bản sao nhận (`received_at`), nên cột giờ cũng là lúc nhận, kèm ngày khi không phải hôm
   nay; giờ chi nhánh ghi nằm ở tooltip và truy vết.
 - `routers/*.py` trả trang với `Cache-Control: no-cache`: build lại image là trình duyệt thấy giao diện mới.

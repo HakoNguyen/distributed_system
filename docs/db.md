@@ -89,6 +89,7 @@ Không giữ bản chính của tồn kho; chỉ giữ bảng tổng hợp dựn
 | `sync_peer` | Lần trao đổi trực tiếp cuối với từng nơi: bản sao khác (gossip) hoặc chi nhánh (đối soát) | Một dòng một nơi, tạo ở lần trao đổi đầu |
 | `peer_view` | Góc nhìn của bản sao KHÁC về từng chi nhánh (vòng 5, PT-13), kéo qua `GET /api/views` | Khoá chính `(peer, branch_id)`; `state` ∈ ONLINE, SUSPECT, OFFLINE; góc nhìn của chính bản sao này không lưu, tính từ `node_status` |
 | `handoff` | Lượt bán ghi hộ cho chi nhánh đang OFFLINE (vòng 6, PT-14), chờ chi nhánh tự kéo về áp | `handoff_id` BIGSERIAL (thứ tự nhận ở bản sao này); UNIQUE `(branch_id, request_id)`; `status` ∈ PENDING, APPLIED, REJECTED |
+| `dead_letter` | Thông điệp hỏng đọc từ Redpanda (vòng 8, PT-06): sink ghi vào đây rồi commit offset qua, không chết | UNIQUE `(kafka_partition, kafka_offset)`: nhận lại chỉ lưu một lần; `reason` ∈ `invalid_json`, `invalid_event`, `apply_error` |
 
 Cột từng bảng:
 
@@ -100,6 +101,7 @@ Cột từng bảng:
 | `sync_peer` | `peer` (khoá chính: tên bản sao `A`, hoặc `CN2` cho chi nhánh), `channel` (`gossip` hoặc `reconcile`), `last_ok_at` (lần cuối gọi được và merge xong), `failing_since` (lỗi đầu tiên của đợt lỗi hiện tại; NULL = đang gọi được), `last_error`, `cells_patched` (tổng số ô đã vá nhờ nơi này) |
 | `peer_view` | `peer` (tên bản sao khác `A`), `branch_id` (khoá chính kép), `state` (`ONLINE`, `SUSPECT`, `OFFLINE`, theo đánh giá của `peer`), `seconds_since_seen` (tuổi heartbeat theo đồng hồ của `peer`, chỉ để hiển thị), `received_at` (giờ bản sao NÀY nhận góc nhìn; cũ quá 15 giây thì bỏ) |
 | `event_log` | `branch_id`, `movement_id` (khoá chính kép), `product_id`, `move_type`, `qty_delta`, `qty_after`, `node_time` (giờ chi nhánh tạo sự kiện), `received_at` (giờ trung tâm nhận), `kafka_partition`, `kafka_offset` (vị trí trên Redpanda, để truy vết), `kafka_ts` (timestamp Kafka của thông điệp: topic đặt `LogAppendTime` nên là giờ broker leader ghi; NULL nếu không có) |
+| `dead_letter` | `dead_letter_id` (BIGSERIAL), `kafka_partition`, `kafka_offset`, `raw` (BYTEA: nội dung thô; TEXT không nhận byte NUL hay UTF-8 hỏng), `reason`, `error` (chi tiết, tối đa 500 ký tự), `received_at` (giờ bản sao nhận) |
 | `sink_stats` | `id` (luôn 1), `processed`, `duplicates`, `last_event_at`, `broker_ok` (NULL = chưa kiểm), `broker_lost_at` (mốc mất broker đầu tiên của đợt hiện tại; NULL = đang đọc được), `lag` (số sự kiện trên Redpanda chưa áp, đo lần được gần nhất), `broker_checked_at` (lần kiểm gần nhất; cũ quá nghĩa là sink đã dừng), `brokers_up` (`INT[]`, mã broker sink thấy còn sống ở lần kiểm gần nhất, theo metadata; NULL = không hỏi được) |
 
 **Luật merge chung** (`merge_cells(conn, rows, source)`, PT-10): mọi kênh ghi `inventory_snapshot` đều qua một câu
@@ -111,6 +113,19 @@ Quy tắc ghi của sink (`apply_event`), trong một transaction:
 1. `INSERT INTO event_log ... ON CONFLICT DO NOTHING`. Không chèn được = sự kiện trùng, chỉ tăng `duplicates`.
 2. `merge_cells(..., 'kafka')`: sự kiện cũ đến sau không ghi đè số mới. Sự kiện tới sau khi ô đã được vá bằng gossip
    hoặc đối soát vẫn vào `event_log` và tính `processed` ("mới"), nhưng không đổi ô (cùng `movement_id`).
+
+Thông điệp hỏng (vòng 8, PT-06; `handle_message(raw, partition, offset, kafka_ts)` trả `new`, `duplicate` hoặc
+`dead_letter`, sink gọi rồi mới commit offset):
+- Parse JSON lỗi hoặc không phải object: `invalid_json`. Thiếu trường, sai kiểu, giá trị ngoài miền (model
+  `MovementEvent`): `invalid_event`. CSDL từ chối vĩnh viễn trong `apply_event` (`psycopg.DataError`,
+  `psycopg.IntegrityError`, ví dụ mã hàng không có trong `product`; transaction đó đã rollback): `apply_error`.
+- `record_dead_letter`: MỘT câu `INSERT ... ON CONFLICT (kafka_partition, kafka_offset) DO NOTHING`, ngoài transaction
+  của `apply_event`. Xong mới commit offset.
+- Lỗi CSDL tạm thời (`psycopg.OperationalError`, gồm `PoolTimeout`; `psycopg.InterfaceError`): `handle_message` ném
+  ra, không ghi `dead_letter`; sink không commit, `seek` về đúng offset đó, chờ 1 giây rồi đọc lại. Lỗi khác
+  (`ProgrammingError`: lỗi code) làm sink chết như trước, để lỗi code không nuốt mọi thông điệp.
+- Không có lệnh phát lại: xem bằng `psql` (`docs/demo.md`). `query_stats` thêm `dead_letters` (số dòng) và
+  `last_dead_letter_at` (`max(received_at)`).
 
 Quy tắc ghi của kênh trực tiếp (vòng 3; `workers/gossip.py` gọi mạng xong rồi mới gọi các hàm này):
 - Gossip (`merge_replica_snapshot(peer, rows)`): `merge_cells(..., 'gossip')` và upsert `sync_peer` (`last_ok_at`,

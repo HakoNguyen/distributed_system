@@ -6,7 +6,7 @@ COMPOSE = docker compose --env-file $(ENV_FILE) -f infra/compose.yml
 S ?=
 N ?= 100
 
-.PHONY: up down reset ps logs test config check local-up local-down local-reset cut heal pause unpause kill start promote rejoin sync-mode backup db-status
+.PHONY: up down reset ps logs test config check local-up local-down local-reset cut heal pause unpause kill start promote rejoin sync-mode backup db-status chaos-check
 
 # Dựng và chạy mọi container của máy này (máy A thêm redpanda, console, nginx)
 up:
@@ -67,6 +67,12 @@ sync-mode:
 
 promote rejoin backup:
 	sh scripts/db.sh $@ $(N)
+
+# Vòng 8: tự chạy 9 kịch bản trên 3 node một máy, đo thời gian gián đoạn, in ĐẠT / KHÔNG ĐẠT (scripts/chaos-check.sh).
+# Hệ phải đang chạy sạch (nên make local-reset trước). Một phần: make chaos-check K="k7b k9"
+K ?=
+chaos-check:
+	sh scripts/chaos-check.sh $(K)
 
 # File compose hợp lệ với env mẫu (máy thật và 3 node một máy); không cần .env, không chạy container
 config:

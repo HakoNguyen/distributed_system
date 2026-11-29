@@ -14,7 +14,7 @@ nginx (cổng vào, vòng 5) và một broker Redpanda (ba broker thành một c
 
 ## Nguồn sự thật
 - `docs/spec.md` (kiến trúc, tính chất, giới hạn, quy tắc PT-xx ở mục 8), rồi `docs/db.md`, rồi `docs/api.md`.
-  `docs/tests.md`: test và kịch bản phải đạt. `docs/demo.md`: các bước chạy tay K1–K9. `docs/plan.md`: thứ tự làm.
+  `docs/tests.md`: test, kịch bản phải đạt, số đo HA (mục 4). `docs/demo.md`: các bước chạy tay K1–K15. `docs/plan.md`: thứ tự làm.
 - Không tự đặt tên bảng, cột, endpoint, trường sự kiện, biến môi trường, lệnh make. Tên chưa có trong `docs/` thì
   đề xuất ở `/plan-task` và ghi vào `docs/` trước khi code.
 - Kế hoạch thiếu hoặc mâu thuẫn thì DỪNG và hỏi, không đoán. Giả định chưa được xác nhận nằm ở `docs/plan.md` mục 6.
@@ -31,7 +31,7 @@ nginx (cổng vào, vòng 5) và một broker Redpanda (ba broker thành một c
 | `web/` | `pos.html` (chi nhánh), `dashboard.html` (bản sao) | `web/CLAUDE.md` |
 | `infra/` | `compose.yml`, `compose.test.yml`, nginx, mẫu `.env` cho từng máy | `infra/CLAUDE.md` |
 | `tests/` | pytest trên PostgreSQL thật, chạy trong container | `tests/CLAUDE.md` |
-| `scripts/` | `tre.sh`: giả lập độ trễ bằng `tc` trong container; `net.sh`: 3 node một máy, `make cut/heal`, `make config` | |
+| `scripts/` | `tre.sh`: giả lập độ trễ bằng `tc` trong container; `net.sh`: 3 node một máy, `make cut/heal`, `make config`; `db.sh`: standby CSDL chi nhánh (`make promote`...); `k10.sh`: K10a, K10b; `chaos-check.sh`: `make chaos-check`, đo HA (vòng 8) | |
 | `.claude/commands/` | Bốn lệnh của quy trình | |
 
 ## Phạm vi sửa

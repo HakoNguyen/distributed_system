@@ -2,7 +2,8 @@
 sink — đọc sự kiện từ Redpanda và áp vào bảng tổng hợp của bản sao này.
 Chạy: python -m workers.sink
 
-Chống trùng và chống lệch thứ tự nằm trong services/replica.py: apply_event.
+Chống trùng và chống lệch thứ tự nằm trong services/replica.py: apply_event. Thông điệp hỏng (vòng 8) vào bảng
+dead_letter (handle_message) rồi commit qua; lỗi CSDL tạm thời thì đọc lại đúng offset đó, sink không chết.
 Mỗi 5 giây sink tự kiểm đường đọc Redpanda và ghi vào sink_stats (broker_ok, broker_lost_at, lag),
 để dashboard tách "đồng bộ dừng" khỏi "chi nhánh còn sống" (heartbeat đi HTTP thẳng, không qua broker).
 """
@@ -13,11 +14,15 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import psycopg
 from confluent_kafka import TIMESTAMP_NOT_AVAILABLE, Consumer, KafkaError, KafkaException, TopicPartition
 
 from common.config import BROKER_CHECK_EVERY_S, CONSUMER_GROUP, KAFKA_BROKERS, NODE_NAME, TOPIC
 from common.db import open_pool
-from services.replica import apply_event, record_broker_check
+from services.replica import handle_message, record_broker_check
+
+# Lỗi CSDL tạm thời (mất kết nối, pool hết chờ là lớp con của OperationalError): thử lại, không phải lỗi của thông điệp
+DB_TRANSIENT = (psycopg.OperationalError, psycopg.InterfaceError)
 
 TAG = f"[sink {NODE_NAME}]"
 # Healthcheck (vòng 7): mỗi lượt vòng lặp chạm file này; mất broker vẫn chạy hết lượt nên vẫn "sống", chỉ treo mới hỏng
@@ -64,7 +69,10 @@ def check_broker(consumer: Consumer, was_ok: bool | None) -> bool:
             print(f"{TAG} Mất đường đọc Redpanda ({e}). Đồng bộ dừng; tự đọc tiếp khi có lại")
     if ok and was_ok is False:
         print(f"{TAG} Có lại đường đọc Redpanda, còn {lag} sự kiện chưa áp")
-    record_broker_check(ok, lag, up)
+    try:
+        record_broker_check(ok, lag, up)
+    except DB_TRANSIENT as e:  # mất CSDL bản sao: lần kiểm sau ghi lại, sink không chết (vòng 8)
+        print(f"{TAG} Chưa ghi được trạng thái broker vào CSDL ({e})")
     return ok
 
 
@@ -81,6 +89,11 @@ def main() -> None:
         # Broker bị rút mạng (K7c) không trả RST: yêu cầu đang chờ nó treo tới hết hạn này rồi mới bỏ
         # kết nối và đọc từ leader mới (mặc định 60 giây)
         "socket.timeout.ms": 10000,
+        # Vòng 8: mặc định 45 giây. Sau khi mất đa số broker, coordinator mới chờ thành viên cũ hết phiên rồi mới chia
+        # lại phân hoạch. Mỗi group chỉ một thành viên nên bị coi là chết nhầm chỉ là tham gia lại, đọc lại từ offset
+        # đã commit (bản trùng bị bỏ qua). Heartbeat chạy ở luồng nền: áp chậm không làm hết phiên.
+        "session.timeout.ms": 10000,
+        "heartbeat.interval.ms": 3000,
         "group.id": CONSUMER_GROUP,
         "auto.offset.reset": "earliest",  # nhóm mới thì đọc từ sự kiện đầu tiên
         "enable.auto.commit": False,      # tự báo "đã xử lý" sau khi ghi CSDL xong
@@ -96,7 +109,7 @@ def main() -> None:
         consumer.subscribe([TOPIC])
         print(f"{TAG} Đang nghe topic {TOPIC} (nhóm {CONSUMER_GROUP})")
         next_check = time.monotonic() + BROKER_CHECK_EVERY_S
-        uncommitted = False
+        uncommitted = db_down = False
         while True:
             ALIVE.touch()
             if time.monotonic() >= next_check:
@@ -113,16 +126,31 @@ def main() -> None:
                     print(f"{TAG} Lỗi Redpanda: {msg.error()}")
                 continue
 
-            e = json.loads(msg.value())
             ts_type, ts_ms = msg.timestamp()  # topic LogAppendTime: giờ broker leader ghi
             kafka_ts = None if ts_type == TIMESTAMP_NOT_AVAILABLE else datetime.fromtimestamp(ts_ms / 1000, timezone.utc)
-            result = apply_event(e, msg.partition(), msg.offset(), kafka_ts)
-            label = "mới" if result == "new" else "TRÙNG, bỏ qua"
-            print(f"{TAG} cn{e['branch_id']} #{e['movement_id']} {e['move_type']} "
-                  f"sp{e['product_id']} {e['qty_delta']:+d} -> {e['qty_after']}  ({label})")
+            try:
+                result = handle_message(msg.value(), msg.partition(), msg.offset(), kafka_ts)
+            except DB_TRANSIENT as err:
+                # Không commit; quay về đúng thông điệp này rồi đọc lại (PT-06). Vẫn poll nên vẫn kiểm broker.
+                if not db_down:
+                    print(f"{TAG} Mất CSDL bản sao ({err}); đọc lại phân hoạch {msg.partition()} offset {msg.offset()}")
+                db_down = True
+                consumer.seek(TopicPartition(msg.topic(), msg.partition(), msg.offset()))
+                time.sleep(1)
+                continue
+            if db_down:
+                print(f"{TAG} Có lại CSDL bản sao, áp tiếp")
+                db_down = False
+            if result == "dead_letter":
+                print(f"{TAG} THÔNG ĐIỆP HỎNG phân hoạch {msg.partition()} offset {msg.offset()}: ghi vào dead_letter, bỏ qua")
+            else:
+                e = json.loads(msg.value())
+                label = "mới" if result == "new" else "TRÙNG, bỏ qua"
+                print(f"{TAG} cn{e['branch_id']} #{e['movement_id']} {e['move_type']} "
+                      f"sp{e['product_id']} {e['qty_delta']:+d} -> {e['qty_after']}  ({label})")
 
-            # Thứ tự quan trọng: ghi CSDL xong rồi MỚI commit offset (PT-06).
-            # Chết ở giữa hai bước -> lần sau nhận lại sự kiện -> bị lớp chống trùng bỏ qua.
+            # Thứ tự quan trọng: ghi CSDL (sự kiện hoặc dead_letter) xong rồi MỚI commit offset (PT-06).
+            # Chết ở giữa hai bước -> lần sau nhận lại -> bị lớp chống trùng (event_log, dead_letter) bỏ qua.
             if not commit(consumer, msg):
                 uncommitted = True
     finally:

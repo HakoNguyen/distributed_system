@@ -505,7 +505,8 @@ function renderSync(s, digest) {
   const g = gossipSummary(digest);
   document.getElementById("gossip").innerHTML = g ? `Gossip lần cuối: ${g.peers}; đã vá <b>${g.patched}</b> ô` : "Gossip: chưa trao đổi";
   document.getElementById("stats").innerHTML =
-    `Đã áp <b>${digest.processed}</b> sự kiện, bỏ qua <b>${digest.duplicates}</b> bản trùng`;
+    `Đã áp <b>${digest.processed}</b> sự kiện, bỏ qua <b>${digest.duplicates}</b> bản trùng` +
+    (digest.dead_letters ? `, <b>${digest.dead_letters}</b> thông điệp hỏng (dead_letter, lần cuối ${clock(digest.last_dead_letter_at)})` : "");
   const side = document.getElementById("side-sync");
   side.querySelector(".dot").style.background = s.down ? "var(--alert)" : digest.broker_ok ? "var(--ok)" : "var(--unknown)";
   side.querySelector("span").textContent = s.down ? `Dừng ${s.short}` : "Đang chạy";
@@ -921,6 +922,7 @@ const ALERT_CONFIRM = 2;          // lần làm mới liên tiếp để bật (
 const FINGERPRINT_ALERT_S = 20;   // lệch dấu vân tay lâu hơn mốc gossip vá (≤ 20 giây)
 const OUTBOX_ALERT_S = 10;        // sự kiện nằm chờ trong outbox
 const REJECTED_ALERT_S = 300;     // lượt ghi hộ bị từ chối: đỏ 5 phút rồi tắt (còn ở cột Ghi hộ, nhật ký)
+const DEAD_LETTER_ALERT_S = 300;  // thông điệp hỏng (vòng 8): vàng 5 phút rồi tắt (tổng số vẫn ở tab Hệ thống)
 const GATE_PROBE_S = 10;          // dò cổng vào
 const BROKER_ALERT_S = 15;        // sink mất broker: dưới mốc này là bầu leader (đo ở K3: 6–10 giây), như mốc đối soát
 const SEV = { warn: 1, bad: 2 };
@@ -1044,6 +1046,11 @@ function alertsFrom(inp, now) {
         add({ id: `outbox:${b}`, s: "warn", hold: OUTBOX_ALERT_S * 1000, text: `CN${b}: ${n.outbox_backlog} sự kiện chờ gửi lên Redpanda (theo heartbeat)` });
     }
   });
+  // D-22 (vòng 8, PT-06): thông điệp hỏng vào dead_letter trong DEAD_LETTER_ALERT_S gần nhất; cùng một thông điệp tới
+  // mọi bản sao (mỗi bản sao một consumer group) nên gộp thành một dòng
+  const dead = reach.filter(([, d]) => d.last_dead_letter_at && now - Date.parse(d.last_dead_letter_at) <= DEAD_LETTER_ALERT_S * 1000);
+  if (dead.length) add({ id: "deadletter", s: "warn", since: minT(dead.map(([, d]) => t(d.last_dead_letter_at))),
+    text: `Bản sao ${dead.map(([x]) => x).join(", ")} bỏ qua ${Math.max(...dead.map(([, d]) => d.dead_letters))} thông điệp hỏng trên Redpanda (dead_letter)` });
   // D-18: cổng vào (dò mỗi GATE_PROBE_S giây, hoặc trang vừa chuyển khỏi cổng đó); mốc do trang thấy
   Object.entries(gates?.down || {}).forEach(([g, at]) => add({ id: `gate:${g}`, s: "warn", since: at, approx: true,
     text: `Cổng vào ${hostOf(g)} không trả lời` + (g === gates.lost ? `, đã chuyển sang ${hostOf(gates.list[gates.cur])}` : "") }));
@@ -1633,6 +1640,16 @@ function selftest() {
   });
   T("D-21 standby đang streaming, hoặc status chưa có db: không cảnh báo", () =>
     alertsFrom(inp({ statuses: { 1: stx({ db: dbs("sync", true) }), 2: stx(), 3: stx() } }), now).length === 0);
+  // D-22 (vòng 8, PT-06): thông điệp hỏng trên Redpanda vào dead_letter trong 5 phút gần nhất; một dòng cho mọi bản sao
+  T("D-22 thông điệp hỏng ở cả 3 bản sao 1 phút trước: một dòng vàng, ghi đủ bản sao và số", () => {
+    const dl = (n, ago) => dgx({ dead_letters: n, last_dead_letter_at: iso(ago) });
+    const a = one(alertsFrom(inp({ digests: { A: dl(2, 60), B: dl(2, 50), C: dl(1, 70) } }), now), "deadletter");
+    return a && a.s === "warn" && a.text.includes("A, B, C") && a.text.includes("2") && a.since === ms(70);
+  });
+  T("D-22 thông điệp hỏng cũ hơn 5 phút hoặc chưa có: không cảnh báo", () =>
+    alertsFrom(inp({ digests: { A: dgx({ dead_letters: 3, last_dead_letter_at: iso(301) }), B: dgx({ dead_letters: 0, last_dead_letter_at: null }), C: dgx() } }), now).length === 0);
+  T("D-22 mở thẳng: theo digest của chính bản sao đó", () =>
+    !!one(alertsFrom(inp({ direct: true, statuses: {}, digests: { A: dgx({ dead_letters: 1, last_dead_letter_at: iso(10) }) } }), now), "deadletter"));
   T("D-17 mở thẳng: outbox theo heartbeat, chờ 10 giây", () => {
     const a = one(alertsFrom(inp({ direct: true, statuses: {}, digests: { A: dgx() }, nodes: [nd(2, "ONLINE", { outbox_backlog: 4 })] }), now), "outbox:2");
     return a && a.hold === 10000;

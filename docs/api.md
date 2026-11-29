@@ -81,7 +81,9 @@ Mọi phản hồi có header `X-Served-By: replica-<X>`.
 | GET | `/api/nodes`, `/api/inventory`, `/api/events?limit=30`, `/api/stats` | Từng phần của overview, để gọi bằng tay |
 
 `/api/stats` (và `digest` trong `/api/digest`, `/api/overview`): `processed`, `duplicates`, `last_event_at`,
-`broker_ok`, `broker_lost_at`, `lag`, `broker_checked_at`, `brokers_up` (cột `sink_stats`, `docs/db.md` mục 3).
+`broker_ok`, `broker_lost_at`, `lag`, `broker_checked_at`, `brokers_up` (cột `sink_stats`, `docs/db.md` mục 3);
+vòng 8 thêm `dead_letters` (số thông điệp hỏng sink đã ghi vào `dead_letter`) và `last_dead_letter_at` (NULL = chưa có),
+cho cảnh báo D-22.
 `broker_ok = false` thì dashboard hiện "Đồng bộ dừng từ HH:MM:SS"; chi nhánh vẫn "còn sống" nếu heartbeat còn tới.
 `brokers_up` (mảng mã broker sink thấy còn sống, NULL = không hỏi được) cho sơ đồ topology tô từng broker; dashboard
 chỉ tính `brokers_up` của sink còn chạy và đang đọc được cụm (`broker_ok = true`), vì node bị cô lập nhận danh sách cũ
@@ -145,6 +147,10 @@ mốc (chi nhánh, broker, bản sao) theo ba đồng hồ khác nhau: chỉ đ�
 - Producer: `acks=all`, `enable.idempotence=true` (gửi lại không trùng, không đảo thứ tự trong phân hoạch),
   `message.timeout.ms=8000`. Write caching tắt nên `acks=all` nghĩa là đa số broker đã ghi đĩa (fsync).
 - Consumer: mỗi bản sao group `replica-<NODE_NAME>`, `auto.offset.reset=earliest`, tự commit offset sau khi ghi CSDL.
+  Vòng 8: `session.timeout.ms=10000`, `heartbeat.interval.ms=3000` (mặc định 45 giây; mỗi group chỉ một thành viên nên
+  bị coi là chết nhầm chỉ là tham gia lại và đọc lại từ offset đã commit, bản trùng bị bỏ qua). Thông điệp không đúng
+  dạng dưới (JSON lỗi, thiếu trường, sai kiểu) hoặc bị CSDL từ chối vĩnh viễn thì ghi vào bảng `dead_letter` rồi commit
+  qua; lỗi CSDL tạm thời thì đọc lại đúng offset đó (`docs/db.md` mục 3).
   Mỗi 5 giây sink hỏi metadata topic, offset đã commit và high watermark từng phân hoạch:
   `lag = Σ(high watermark − offset đã commit)`; hỏi lỗi hoặc quá hạn thì coi là mất broker. Cùng lần hỏi đó sink
   ghi các broker còn sống theo metadata vào `sink_stats.brokers_up` (vòng 4).

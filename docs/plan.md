@@ -1,11 +1,11 @@
 # Kế hoạch triển khai
 
 File này cho biết dự án đang ở đâu và việc tiếp theo là gì. Đọc mục 1 trước khi làm bất cứ việc gì.
-Mục tiêu trước mắt: xử lý hai câu hỏi của thầy (mục 3), trên **một máy**.
+Mục tiêu trước mắt (đã xong ở vòng 8): xử lý hai câu hỏi của thầy (mục 3), trên **một máy**, và trả lời "có HA không" bằng số.
 
 ## 1. Tiến độ
 
-**Vòng tiếp theo: vòng 8** (vòng 7 đã code, chờ commit). Mỗi lần chỉ làm một vòng, đúng thứ tự: vòng sau dựa trên hạ tầng của vòng trước.
+**Kế hoạch chính (vòng 0–8) đã xong.** Còn lại là mục 7 "Để sau" (mỗi việc một vòng mới, đi đủ bốn bước), và chạy lại trên 2–3 máy thật khi có máy.
 
 | Vòng | Phạm vi | Nhánh | Việc | Quy tắc | Kịch bản | Trạng thái |
 |---|---|---|---|---|---|---|
@@ -18,8 +18,8 @@ Mục tiêu trước mắt: xử lý hai câu hỏi của thầy (mục 3), trê
 | 5 | `infra`, `replica`, `web` | `ha/entry-failure-detector` | HA cổng vào (nginx ở mọi node, client tự chuyển); bộ phát hiện lỗi có trạng thái, kết luận theo đa số bản sao | PT-13 | K13, K14 | xong, đã merge (PR #8); 83 test, selftest dashboard 33/33, POS 10/10; K1–K14 đạt trên 3 node một máy; sửa hai lỗi hạ tầng (IP gắn cứng sau `heal`, `topic-init` lặp) |
 | 6 | `branch`, `replica`, `web` | `ha/hinted-handoff` | Chi nhánh sập vẫn bán: ghi hộ ở bản sao, chi nhánh phục hồi ở RECOVERING rồi kéo về áp theo thứ tự | PT-14 | K15 | xong, đã merge (PR #9); 131 test, selftest dashboard 38/38, POS 19/19; K1–K15 (cả biến thể REJECTED, hai nơi cùng ghi) đạt trên 3 node một máy |
 | 6b | `web`, `replica`, `branch` | `web/failure-alerts` | Cảnh báo đủ mọi trường hợp lỗi trên dashboard và POS, nhật ký sự cố, danh mục cảnh báo trong `docs/` | — | K3–K15 hiện đúng cảnh báo | xong, đã merge (PR #10); danh mục D-01..D-20, P-01..P-10 (`docs/demo.md` mục 5); selftest dashboard 78/78, POS 35/35; 131 test (không đổi server); K1–K15 chạy tay trên 3 node một máy, số đo ở `docs/tests.md` |
-| 7 | `infra`, `docs` | `infra/production-local` | Standby đồng bộ cho CSDL chi nhánh; vệ sinh vận hành; giám sát (tuỳ chọn); kiến trúc mục tiêu production trên giấy | PT-12 | K10a, K10b, K10c | đã code (28/11/2026), chờ commit; 142 test (131 + 11), `make config` đạt (thêm kiểm vòng 7); selftest dashboard 80/80, POS 40/40; K10a thiếu 0/113 lượt đã báo thành công, K10b sync p50 3,3 ms / async 2,7 ms, K10c đạt; K1–K15 chạy lại trên 3 node một máy (`docs/tests.md`); RAM 1,36 GB lúc nghỉ (28 container); giám sát đã cắt, ghi lên giấy (`docs/spec.md` mục 9) |
-| 8 | `replica`, `scripts`, `docs` | `chore/hardening` | `dead_letter`, `scripts/chaos-check.sh` có đo thời gian gián đoạn, chốt tài liệu | PT-06 | `chaos-check.sh` | chưa làm |
+| 7 | `infra`, `docs` | `infra/production-local` | Standby đồng bộ cho CSDL chi nhánh; vệ sinh vận hành; giám sát (tuỳ chọn); kiến trúc mục tiêu production trên giấy | PT-12 | K10a, K10b, K10c | xong, đã merge (PR #11); 142 test (131 + 11), `make config` đạt (thêm kiểm vòng 7); selftest dashboard 80/80, POS 40/40; K10a thiếu 0/113 lượt đã báo thành công, K10b sync p50 3,3 ms / async 2,7 ms, K10c đạt; K1–K15 chạy lại trên 3 node một máy (`docs/tests.md`); RAM 1,36 GB lúc nghỉ (28 container); giám sát đã cắt, ghi lên giấy (`docs/spec.md` mục 9) |
+| 8 | `replica`, `scripts`, `docs` | `chore/hardening` | `dead_letter`, `scripts/chaos-check.sh` có đo thời gian gián đoạn, chốt tài liệu | PT-06 | `chaos-check.sh` | đã code (30/11/2026), chờ commit; 163 test (142 + 21), `make config` đạt; selftest dashboard 83/83, POS 44/44; `make chaos-check` ĐẠT 9/9, mất 0 lượt đã báo thành công (bảng HA ở `docs/tests.md` mục 4); sink đọc tiếp sau khi có lại broker 14–15 giây (trước: 55–91 giây khi mất broker lâu); ba lỗi còn mở đã sửa, mục 6 gọn thành ba nhóm |
 
 Xong một vòng thì sửa cột "Trạng thái" ở bảng này, dòng "Vòng tiếp theo" ở trên, và các bảng trạng thái trong
 [tests.md](tests.md).
@@ -319,91 +319,58 @@ Xong khi: K10a không mất lượt bán nào đã báo thành công; K10b đo �
 - Gọn mục 6 thành ba nhóm: "Giả định chưa kiểm", "Giới hạn đã biết", "Lỗi còn mở".
 - Cập nhật `docs/spec.md` (ba kênh, cụm broker, giới hạn mới), `db.md`, `api.md`, `demo.md`.
 
-## 6. Giả định còn mở
+## 6. Giả định, giới hạn, lỗi còn mở
 
-- ~~Redpanda chạy được với `--memory=512M`~~ **Đã kiểm ở vòng 2: được** (log cảnh báo "below recommended" nhưng chạy;
-  ~130 MB mỗi broker). Phải giữ `developer_mode` của image: tắt nó thì broker đòi tối thiểu 1 GB.
-- ~~Cờ tắt write caching đặt được lúc khởi tạo cụm~~ **Đã kiểm ở vòng 2: được**, bằng `--set
-  redpanda.write_caching_default=false` (nhập vào cấu hình cụm lúc lập cụm) và `-c write.caching=false` khi tạo topic.
-  Phát hiện thêm: image để `developer_mode` nên rpk tự thêm `--unsafe-bypass-fsync=true` (không fsync gì cả), kể cả khi
-  bỏ `--mode=dev-container`; phải ghi rõ `--unsafe-bypass-fsync=false`.
-- Máy thật: container gọi được IP overlay của chính máy mình (`KAFKA_BROKERS` có cả địa chỉ máy A cho relay máy A;
-  từ vòng 3 thêm `BRANCH_URL=http://<IP overlay máy A>:8001` để bản sao A đối soát CN1 cùng máy); chưa kiểm vì chỉ có
-  một máy.
-- ~~Compose tự thêm tên service làm alias trên mọi network~~ **Đã kiểm ở vòng 1: đúng.** Trên `minigo-wan`,
-  `replica_api` trỏ về cả ba node; các node gọi nhau bằng alias riêng (`replica-b`), gắn trên cả mạng riêng của
-  node lẫn `minigo-wan` (`infra/compose.local.yml`).
-- ~~Đối soát với chi nhánh chỉ bật khi broker mất quá 15 giây~~ **Đã làm ở vòng 3**: mốc tính bằng `now()` của
-  `replica_db`; không bật khi sink đã chết (lần kiểm broker cũ hơn 15 giây); chỉ chi nhánh có heartbeat trong 15 giây.
-- Vòng 3: sau K7b, K9 (bật lại broker sau khi mất đa số), sink đọc tiếp sau ~55 giây, chậm hơn ~15 giây đo ở vòng 2.
-  Vòng 3 không sửa sink; nghi do consumer group chờ hết phiên (`session.timeout.ms` mặc định 45 giây) rồi mới chia lại
-  phân hoạch. Chưa kiểm. Số tồn không bị ảnh hưởng nhờ đối soát; chỉ nhật ký sự kiện đến muộn hơn. Vòng 4 thấy được
-  trên khung truy vết (K12 sau K7b): broker ghi lúc 13:54:05 (bật lại 13:53:56), các bản sao đọc lúc 13:54:50–57,
-  tức chậm nằm ở phía consumer, không ở relay. Vẫn chưa sửa.
-- ~~Vòng 4: timestamp Kafka là giờ broker~~ **Đã kiểm ở vòng 4: đúng khi topic đặt `message.timestamp.type=LogAppendTime`**
-  (Redpanda v24.2.8 nhận lúc `rpk topic create -c`; producer gửi timestamp năm 2001, consumer nhận giờ broker kiểu
-  `LogAppendTime`). Mặc định CreateTime là giờ relay gọi `produce()`.
-- ~~Vòng 4: metadata Redpanda bỏ broker đã chết~~ **Đã kiểm ở vòng 4: đúng** (broker dừng biến khỏi `brokers` ngay
-  lần hỏi sau, bật lại thì có lại sau ~6 giây); ISR thì giữ cả 3 suốt 45 giây nên không dùng. Ba điều phát hiện thêm:
-  mất đa số thì sau ~2 giây không hỏi được metadata (sơ đồ ghi "không hỏi được", không biết broker nào còn); node bị
-  cô lập (K3, K7c) vẫn hỏi được broker thiểu số của nó nhưng nhận danh sách cũ, nên dashboard bỏ `brokers_up` của sink
-  có `broker_ok = false`; vài chục giây sau khi một broker dừng, các sink có thể thấy danh sách khác nhau.
-- ~~Phát hiện lúc làm 4b: (1) `make heal` nối lại bằng `--ip`, container khác lấy mất IP, "Address already in use";
-  (2) `topic-init` chạy lại khi topic đã có thì lặp mãi mỗi 3 giây~~ **Đã sửa ở vòng 5**: (1) mọi container trên
-  `minigo-wan` có IP cố định (`WAN_IP_PREFIX`), IP động chỉ cấp trong `10.210.0.128/25`; đo: cut B, dựng lại hẳn node
-  A, C, heal B, dừng broker B, dựng lại A, bật broker B đều được. (2) điều kiện dừng của `until` là `grep` (sau `;`),
-  chạy lại thì in `TOPIC_ALREADY_EXISTS` và thoát 0 ngay.
-- ~~Vòng 5: trang mở từ cổng vào A gọi cổng vào B là khác origin~~ **Đã làm ở vòng 5**: CORS ở nginx
-  (`Access-Control-Allow-Origin: *`, `OPTIONS` 204, mức `server`); đo trên Edge: dashboard và POS (POST JSON) gọi được
-  cổng khác. Cổng host một máy: A 80, B 8012, C 8022.
-- ~~Vòng 5: ngưỡng SUSPECT, OFFLINE và cách tính đa số~~ **Chốt ở vòng 5**: SUSPECT từ 8 giây, OFFLINE từ 15 giây;
-  đa số trên tổng số bản sao cấu hình (2/3); góc nhìn cũ quá 15 giây không tính. Đối soát vẫn theo góc nhìn riêng.
-- ~~Vòng 5: nginx chết lúc khởi động khi node khác chưa chạy~~ **Đã kiểm ở vòng 5**: nginx 1.27.5 với `server ...
-  resolve` trong upstream (có `zone`, `resolver 127.0.0.11`) khởi động được khi tên chưa phân giải được, đường đó trả
-  502; tên có lại thì tự dùng. `resolve` đặt trên IP literal (máy thật) vẫn qua `nginx -t`.
-- ~~Vòng 5: `docker kill` có bị `restart: unless-stopped` tự bật lại không~~ **Đã kiểm ở vòng 5: không** (Exited 137,
-  RestartCount 0); K14 dùng kill cho ca "chết hẳn".
-- Vòng 5, máy thật: nginx mọi máy gọi `REPLICA_*`, `BRANCH_*` bằng IP overlay, kể cả máy của chính nó (cùng giả định
-  "container gọi được IP overlay của chính máy mình" ở trên); chưa kiểm vì chỉ có một máy.
-- ~~Vòng 6: ghi hộ rải trên nhiều bản sao hay dồn về một bản sao; chi nhánh gom thế nào khi một bản sao đang chết~~
-  **Chốt ở vòng 6**: dồn về một bản sao (`/replica/<X>/api/handoff`, thứ tự A, B, C), chỉ chuyển khi bản sao đó lỗi
-  mạng hoặc 5xx, giữ `request_id`; chi nhánh kéo từ mọi bản sao cấu hình, bản sao không gọi được thì chưa ONLINE.
-- ~~Vòng 6: RECOVERING mà không gọi được bản sao nào thì làm gì~~ **Chốt ở vòng 6**: chờ tối đa 60 giây
-  (`RECOVERY_TIMEOUT_S`), rồi tự ONLINE kèm cảnh báo `incomplete`, kéo tiếp; ngoại lệ ghi trong PT-14 và
-  `docs/spec.md` mục 6.
-- ~~Vòng 6 phát hiện (1): POS lấy kết luận qua `/api/nodes` (nginx chia lần lượt) nên lượt ghi hộ có lúc bị 409~~
-  **Đã sửa ở vòng 6**: POS hỏi kết luận ở đúng bản sao sẽ ghi hộ (`/replica/<X>/api/nodes`).
-- ~~Vòng 6b phát hiện (3), (4): metadata của mọi sink có thể bỏ sót broker còn sống tới 22 giây sau khi một broker dừng
-  (đo ở K7a); lúc cụm bầu leader, sink và relay báo lỗi 6–10 giây~~ **Giới hạn đã biết, đã giảm nhẹ ở vòng 6b bằng
-  ngưỡng**: "broker không chạy" chờ 30 giây, cảnh báo đỏ chờ 15 giây (`BROKER_ALERT_S`); chữ "cụm còn k/3" vẫn có thể
-  lệch trong lúc đó.
-- **Giới hạn đã biết của chế độ một máy** (vòng 6 phát hiện (2), vòng 6b phát hiện (1)): sau `make cut N=b`, nginx gọi
-  tên đã bị gỡ khỏi `minigo-wan` (`branch-b`, `replica-b`) thì phân giải tên mất ~8 giây. POS qua cổng A quá 4 giây
-  nên chuyển sang cổng B (cùng máy với chi nhánh, vẫn gọi được) và bán tại chỗ; dashboard qua cổng A có lần tự chuyển
-  sang 8012. Muốn thấy "hai nơi cùng ghi" ở chế độ một máy phải dừng thêm nginx B. Máy thật không có hiện tượng này
-  (rút mạng máy B thì trình duyệt máy khác cũng mất cổng B). Ghi vào `docs/spec.md` mục 6. Vòng 8 có thể thử rút
-  ngắn thời gian chờ phân giải của nginx.
-- **Lỗi còn mở, giao cho vòng 8** (mục 5): (a) `query_nodes` tính `clock_offset_ms` bằng `::int`, đồng hồ chi nhánh
-  lệch quá ~24 ngày thì tràn số (vòng 6 phát hiện (3)); (b) POS qua cổng vào: chi nhánh bị `pause` thì `call()` quá 4
-  giây và chuyển cổng vòng quanh 3 cổng dù các cổng vẫn sống, vì POS coi "chi nhánh chậm" là "cổng chết" (vòng 6b
-  phát hiện (2)); (c) sink đọc tiếp chậm ~55 giây sau khi có lại đa số broker (mục vòng 3 ở trên).
-- ~~Vòng 7: chuỗi kết nối nhiều host của libpq (`target_session_attrs=read-write`) đủ để `psycopg_pool` tự nối sang
-  primary mới sau promote mà không đổi code~~ **Đã kiểm ở vòng 7: đủ cho việc nối, nhưng phải thêm hai thứ**: (1) pool
-  `check=ConnectionPool.check_connection` (không thì lượt bán đầu tiên sau promote chạy trên kết nối chết); (2)
-  `dns_opt timeout:1` cho `branch_api`, `relay` (tên `branch_db` đã dừng mất ~8 giây mới báo không có, mỗi lần nối lại).
-  Đo ở K10a: lượt bán kế tiếp thành công ~1 giây sau khi `make promote` xong. Thêm: lượt bán đứt giữa chừng trả 500
-  khiến POS bỏ `request_id`; đã sửa cả hai phía (503 `db_unavailable`, POS giữ mã với mọi 5xx).
-- ~~Vòng 7: promote bằng tay hay tự động~~ **Chốt ở vòng 7**: bằng tay (`make promote`: fence trước, promote sau, nhảy
-  sequence +1000, đặt bất đồng bộ); Patroni ghi vào `docs/spec.md` mục 9.
-- ~~Vòng 7: chế độ mặc định của nhân bản~~ **Chốt ở vòng 7**: bất đồng bộ (giữ PT-01, RPO > 0); đồng bộ dùng
-  `synchronous_commit=on`, bật bằng `make sync-mode MODE=sync`; đồng bộ tự hạ cấp (Patroni) ghi lên giấy. Giới hạn sự
-  kiện "ma" sau promote ở chế độ bất đồng bộ ghi ở `docs/spec.md` mục 6.
-- Vòng 7, phát hiện lúc chạy tay: (1) `docker pause` standby KHÔNG làm mất WAL (kernel vẫn nhận vào bộ đệm TCP, `unpause`
-  là đọc kịp): muốn thấy RPO > 0 phải cắt mạng standby (`docker network disconnect`, K10b). (2) Mất primary thì lượt bán
-  không lỗi nhanh mà chờ pool (30 giây) nên client quá giờ trước; lượt đó vẫn có thể được ghi vào primary mới sau khi
-  client bỏ cuộc (K10a: 2/2 lượt quá giờ đã ghi), nên giữ `request_id` là bắt buộc. (3) `make local-up` khi `branch_db`
-  đang bị fence: node đó báo lỗi `depends_on`, compose có thể tạo lại container (vòng khởi động lại, mỗi lần đều thoát vì
-  file fence); `make rejoin` dừng container trước khi xoá dữ liệu để nó không `initdb` thành primary mới.
+Gọn lại ở vòng 8 thành ba nhóm. Mỗi giới hạn có phần giải thích ở `docs/spec.md` mục 6; số đo HA ở `docs/tests.md` mục 4.
+Lịch sử từng lần kiểm nằm trong git (bản trước vòng 8 của file này) và `docs/tests.md` mục 3.
+
+### 6.1. Giả định chưa kiểm
+
+- **Máy thật: container gọi được IP overlay của chính máy mình.** Relay máy A gọi broker máy A qua `KAFKA_BROKERS`, bản
+  sao A đối soát CN1 qua `BRANCH_URL`, nginx mọi máy gọi `REPLICA_*`, `BRANCH_*` bằng IP overlay, kể cả máy của chính
+  nó. Chưa kiểm vì chỉ có một máy.
+- **Chạy 2–3 máy thật chỉ cần đổi file env** (mục 7). Mọi số đo hiện có là 3 node trên một máy (một miền lỗi).
+
+### 6.2. Giới hạn đã biết (đã kiểm, giữ nguyên)
+
+- **Redpanda** (vòng 2, 4): `--memory=512M` chạy được nhờ `developer_mode` của image (tắt thì đòi ≥ 1 GB); `developer_mode`
+  làm rpk tự thêm `--unsafe-bypass-fsync=true`, phải ghi rõ `=false`; write caching tắt bằng `write_caching_default=false`
+  và `-c write.caching=false`; timestamp Kafka là giờ broker nhờ `message.timestamp.type=LogAppendTime`.
+- **Metadata Redpanda** (vòng 4, 6b): broker dừng biến khỏi `brokers` ngay, bật lại có lại sau ~6 giây; ISR không dùng
+  được; mất đa số thì sau ~2 giây không hỏi được metadata; node bị cô lập nhận danh sách cũ; metadata có thể bỏ sót broker
+  còn sống tới 22 giây và lúc bầu leader sink, relay báo lỗi 6–10 giây, nên cảnh báo chờ 30 giây (broker không chạy) và
+  15 giây (`BROKER_ALERT_S`).
+- **Chế độ một máy** (vòng 1, 5, 6, 6b): compose tự thêm tên service làm alias trên mọi network, nên các node gọi nhau
+  bằng alias riêng; `make cut N=a` không làm trình duyệt cùng máy mất cổng A (K13 dùng kill/pause nginx); phân giải tên
+  mất ~8 giây khi cut (dashboard có thể chuyển cổng; spec mục 6). Nginx cần ≥ 1.27.3 cho `resolve`.
+- **Bộ phát hiện lỗi** (vòng 5): chỉ dựa timeout (SUSPECT từ 8 giây, OFFLINE từ 15 giây), đa số 2/3 trên tổng số bản sao
+  cấu hình, góc nhìn cũ quá 15 giây không tính; `docker kill` không bị `restart: unless-stopped` bật lại.
+- **Ghi hộ** (vòng 6): dồn về một bản sao (`/replica/<X>/api/handoff`, thứ tự A, B, C), chỉ chuyển khi lỗi mạng hoặc 5xx;
+  RECOVERING mà vẫn có bản sao không gọi được thì tự ONLINE sau 60 giây kèm `incomplete` (ngoại lệ của PT-14); mạng chia
+  cắt thì hai nơi cùng ghi.
+- **Standby CSDL chi nhánh** (vòng 7): chuỗi nhiều host đủ để nối sang primary mới khi có pool `check` và `dns_opt
+  timeout:1`; promote bằng tay; mặc định bất đồng bộ (RPO > 0, sự kiện "ma"); đồng bộ mà standby chết thì quầy treo;
+  `docker pause` standby không làm mất WAL (muốn thấy RPO > 0 phải cắt mạng standby); mất primary thì lượt bán chờ pool
+  30 giây và có thể được ghi vào primary mới sau khi client bỏ cuộc, nên giữ `request_id` là bắt buộc; `make local-up`
+  khi đang fence thì báo lỗi `depends_on`: chạy `make rejoin` trước.
+- **Vòng 8**: dashboard vẫn chuyển cổng khi quá 4 giây (chỉ POS dò cổng trước); sự kiện thật bị CSDL bản sao từ chối
+  (`apply_error`) làm lệch ô đó, đối soát cũng không vá được; không có lệnh phát lại `dead_letter`.
+- **Sink đọc tiếp sau khi có lại đa số broker** (vòng 8): ~14 giây với `session.timeout.ms=10000` (trước: 10–13 giây nếu
+  mất broker dưới ~45 giây, 55–91 giây nếu lâu hơn). Số tồn không phải chờ: đối soát đã làm 3 bản sao khớp từ lúc mất
+  broker; chỉ nhật ký sự kiện đến muộn.
+
+### 6.3. Lỗi còn mở
+
+Không còn. Ba lỗi giao cho vòng 8 đã xử lý:
+- (a) `query_nodes` ép `clock_offset_ms` `::int` (đồng hồ chi nhánh lệch quá ~24 ngày thì tràn): đổi sang `bigint`, kèm
+  `lag_ms` của `query_events` cùng lỗi (`tests/replica/test_clock_skew.py`).
+- (b) POS chuyển cổng vòng quanh khi chi nhánh bị pause (coi "chi nhánh chậm" là "cổng chết"): POS dò `/lb/gateways.json`
+  trước khi chuyển (`switchGate`, selftest); K14 pause qua cổng vào giờ đi đường chờ rồi ghi hộ (`docs/demo.md` K14).
+- (c) Sink đọc tiếp chậm ~55 giây sau khi có lại đa số broker: khớp giả thuyết consumer group chờ hết phiên. Đo bằng
+  `chaos-check` (giữ lỗi 30, 60, 90 giây): với mặc định 45 giây, giữ 30 giây thì 10,6–13,3 giây, giữ 60 giây (K7b) 91,4
+  giây, giữ 90 giây (K9) 55,1 giây; đặt `session.timeout.ms=10000`, `heartbeat.interval.ms=3000` thì 14,5 và 14,0 giây.
+
+Việc tiếp theo nằm ở mục 7.
 
 ## 7. Để sau, không làm
 
@@ -412,14 +379,12 @@ môi trường, loại biến động) đặt ở `/plan-task` như mọi vòng:
 1. Cho bán khi tồn âm ở quầy, kể cả ghi hộ: lượt bán luôn áp, gắn cờ chênh lệch, thêm biến động điều chỉnh kiểm kê;
    vẫn chặn xuất, chuyển kho. Lý do: khách cầm hàng ra quầy là hàng có thật, POS thật không chặn bán. Phải đổi PT-09,
    PT-14 ở `docs/spec.md` trước; đụng K15 biến thể REJECTED, `test_change_stock`, `test_handoff`, POS, dashboard.
-2. ~~Hai lỗi nhỏ ở mục 6: `clock_offset_ms` đổi `::int` sang `bigint`; thử giảm `session.timeout.ms` của sink rồi đo
-   lại K7b, K9.~~ Chuyển vào vòng 8 (mục 5).
-3. Khóa nội bộ dùng chung cho heartbeat, ghi hộ, snapshot, digest (hiện không có xác thực nào); đăng nhập thu ngân ở POS.
-4. Chuyển kho giữa chi nhánh bằng Saga (`TRANSFER_OUT` → `TRANSFER_IN`, bù bằng `TRANSFER_CANCEL`): lấp khoảng trống
+2. Khóa nội bộ dùng chung cho heartbeat, ghi hộ, snapshot, digest (hiện không có xác thực nào); đăng nhập thu ngân ở POS.
+3. Chuyển kho giữa chi nhánh bằng Saga (`TRANSFER_OUT` → `TRANSFER_IN`, bù bằng `TRANSFER_CANCEL`): lấp khoảng trống
    giao dịch phân tán so với repo tham khảo `4ustintr/BTL_Distributed_Application`.
-5. Migration đánh số thay cho `make reset` khi đổi schema.
-6. Gossip so dấu vân tay theo từng chi nhánh, chỉ kéo phần lệch; script sinh nhiều mã hàng để đo lại.
-7. Danh mục sản phẩm phát từ trung tâm qua topic compacted `catalog`.
+4. Migration đánh số thay cho `make reset` khi đổi schema.
+5. Gossip so dấu vân tay theo từng chi nhánh, chỉ kéo phần lệch; script sinh nhiều mã hàng để đo lại.
+6. Danh mục sản phẩm phát từ trung tâm qua topic compacted `catalog`.
 
 - Chạy lại toàn bộ trên 2–3 máy thật khi có máy: chỉ đổi file env, code giữ nguyên.
 

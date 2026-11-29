@@ -14,42 +14,39 @@ code, không sửa kỳ vọng.
 - Đặt tên: `tests/<module>/test_<thành_phần>.py`, `<module>` trùng tên file trong `api/services/` (`branch`,
   `replica`). Docstring mỗi test ghi mã quy tắc (`"""PT-04: ..."""`).
 - Không `sleep`, không gọi mạng thật. Phần gọi node khác tách thành hàm nhận dữ liệu đã lấy về.
-- Hạ tầng (compose, nginx, script mô phỏng mạng) kiểm bằng `make config` và kịch bản chạy tay ở `docs/demo.md`.
-  `make config` gọi `scripts/net.sh check`: 3 env local hợp lệ, cổng host không trùng, mỗi node đủ alias
-  (`branch-<x>`, `replica-<x>`, `redpanda-a`) và nối vào `minigo-wan`, không gọi node khác bằng tên service, nginx đủ
-  6 địa chỉ `REPLICA_*`, `BRANCH_*`; cụm broker (vòng 2): ở cả `local-*` lẫn `may-*`, `KAFKA_BROKERS` và
-  `BROKER_SEEDS` đủ 3 broker, cùng host, giống nhau ở 3 file, `BROKER_HOST` mỗi node khác nhau và nằm trong danh
-  sách, `COMPOSE_PROFILES` có `broker`, không còn `IP_A`; một máy: broker có alias `redpanda-<x>`, `--node-id` =
-  `BRANCH_ID`, không publish cổng, console và topic-init nối vào `minigo-wan`; kênh trực tiếp (vòng 3): `replica_api`
-  có `REPLICA_URLS` và `dns_opt timeout:1`, `branch_api` có `BRANCH_URL=http://branch-<x>:8000` (một máy) hoặc
-  `http://<BROKER_HOST>:8001` (máy thật); cổng vào (vòng 5): nginx ở cả 3 node local và ở `config` của cả 3 file
-  `may-*` (không còn profile), nối `minigo-wan`, đủ 6 địa chỉ; `GATEWAYS` có, giống nhau ở 3 file mỗi chế độ và chứa
-  cổng của chính node (`http://localhost[:NGINX_PORT]`, máy thật `http://<BROKER_HOST>`); `may-*`: `REPLICA_X`,
-  `BRANCH_X` là `<IP overlay máy X>:8000`, `:8001`; mọi service nối `minigo-wan` có `ipv4_address` trong
-  `10.210.0.2`–`.127`, không trùng giữa các node; template nginx có `resolver 127.0.0.11`, mọi `server ${...}` có
-  `resolve`, `proxy_pass` chỉ trỏ upstream, có CORS và `/lb/gateways.json`. Chế độ máy thật: `config -q` với `may-a/b/c.env`;
-  vòng 6: template có `location = /cnX/` với `@pos_page` cho cả 3 chi nhánh, có `location @pos_page`, compose mount
-  `web/pos.html` vào nginx; vòng 7 (hàm `prod`, `secrets` trong `net.sh`, chạy với `infra/env/secrets.env.example`):
-  ở cả 3 file `local-*` lẫn 3 file `may-*`, có `branch_db_standby` (volume, `PG_PRIMARY_HOST=branch_db`), cả hai
-  Postgres chi nhánh chạy `pg-start.sh`, `branch_db` mount `replication.sh`, `DATABASE_URL` của `branch_api`, `relay` là
-  chuỗi nhiều host với `target_session_attrs=read-write` và có `dns_opt timeout:1`; mọi service trừ `topic-init` có
-  healthcheck, `mem_limit`, `cpus`, log `max-size`; healthcheck api không gọi `/health`, relay/sink kiểm `/tmp/alive`;
-  redpanda 1g; image Postgres `postgres:16.16-alpine`; `compose.yml` không còn `app:app`, mật khẩu lấy từ
-  `${DB_PASSWORD:?`, `${REPLICATION_PASSWORD:?`; `may-*.env` có hai dòng mật khẩu để trống; file mẫu có đủ khoá; có
-  `db/*.sh`, `scripts/db.sh`, `scripts/k10.sh`, lệnh make `promote rejoin sync-mode backup db-status`;
-  `infra/env/local-secrets.env` không bị track và cùng `backups/`, `.k10-*.log` nằm trong `.gitignore`;
-  vòng 8 gom các kịch bản chính vào `scripts/chaos-check.sh`.
-- Giao diện (vòng 4): repo không có công cụ test JavaScript. Logic thuần của `web/dashboard.html` (đọc đơn điệu
-  `compareViews`; màu cạnh `relayEdge`, `sinkEdge`, `brokerState`, `gossipEdge`; trạng thái chi nhánh `branchState`)
-  và của `web/pos.html` (kết quả gửi một dòng phiếu `settle`, giữ hay bỏ `request_id`; tìm hàng `match`) kiểm bằng
-  `?selftest=1` (vòng 5 thêm: chọn cổng vào `gateList`, `nextGate`; POS `posPrefix`, `apiUrl`; trạng thái chi nhánh
-  theo `verdict`; `systemIssues` báo chi nhánh OFFLINE; vòng 6 thêm: POS `posMode`, `branchFromPrefix`, `settle` giữ
-  `request_id` khi `branch_recovering`, `branch_not_offline`, 502; dashboard `handoffTotals`, `handoffText`, "Đang phục
-  hồi", `systemIssues` báo phục hồi và ghi hộ chờ áp; vòng 6b thay `systemIssues` bằng danh mục cảnh báo: dashboard
-  `alertsFrom`, `sortAlerts`, `trackAlerts` mỗi dòng D-01..D-20 một kiểm, gộp hệ quả, chống nháy, `hold`/`ttl`, nhật ký;
-  POS `posAlerts` P-01..P-10, "Đã biết" `loadAcked`/`ackRejected`): mở `http://localhost/?selftest=1` hoặc `http://localhost/cn2/?selftest=1`, thanh bên / dưới phiếu
-  ghi "Selftest: n/n đạt" (và in ra console). **Chạy tay, không nằm trong `make check`.** Phần hiển thị kiểm bằng kịch bản chạy tay K1–K9, K11, K12. Phần server phục vụ truy vết
-  (`/api/trace`, `/api/movement/{movement_id}`, `kafka_ts`, `brokers_up`, `last_movement`) có pytest như mọi phần khác.
+- Hạ tầng (compose, nginx, script) kiểm bằng `make config` và kịch bản chạy tay ở `docs/demo.md`. `make config` chạy
+  `docker compose config -q` với 3 file `may-*` (kèm `infra/env/secrets.env.example`) và `compose.test.yml`, rồi
+  `scripts/net.sh check` (các hàm `check`, `cluster`, `prod`, `secrets`):
+  - Mạng một máy: 3 file `local-*` hợp lệ, cổng host không trùng; mỗi node có alias riêng `branch-<x>`, `replica-<x>`,
+    `redpanda-<x>` trên `minigo-wan`, không gọi node khác bằng tên service; mọi service nối `minigo-wan` có
+    `ipv4_address` trong `10.210.0.2`–`.127`, không trùng giữa các node; console, topic-init nối `minigo-wan`.
+  - Cụm broker (cả `local-*` lẫn `may-*`): `KAFKA_BROKERS`, `BROKER_SEEDS` đủ 3 broker, cùng host, giống nhau ở 3 file;
+    `BROKER_HOST` mỗi node khác nhau và nằm trong danh sách; `COMPOSE_PROFILES` có `broker`; một máy: `--node-id` =
+    `BRANCH_ID`, broker không publish cổng.
+  - Kênh trực tiếp: `replica_api` có `REPLICA_URLS`, `dns_opt timeout:1`; `BRANCH_URL` là `http://branch-<x>:8000`
+    (một máy) hoặc `http://<BROKER_HOST>:8001` (máy thật).
+  - Cổng vào: nginx ở mọi node (không thuộc profile), đủ 6 địa chỉ `REPLICA_*`, `BRANCH_*` (`may-*`: IP overlay);
+    `GATEWAYS` giống nhau ở 3 file mỗi chế độ và chứa cổng của chính node; template có `resolver 127.0.0.11`, mọi
+    `server ${...}` có `resolve`, `proxy_pass` chỉ trỏ upstream, CORS, `/lb/gateways.json`, `location = /cnX/` với
+    `@pos_page`; compose mount `web/pos.html` vào nginx.
+  - Production local (6 file env): `branch_db_standby` (volume, `PG_PRIMARY_HOST=branch_db`), cả hai Postgres chi nhánh
+    chạy `pg-start.sh`, `branch_db` mount `replication.sh`; `DATABASE_URL` của `branch_api`, `relay` là chuỗi nhiều host
+    `target_session_attrs=read-write`, có `dns_opt timeout:1`; mọi service trừ `topic-init` có healthcheck (api không
+    gọi `/health`, relay/sink kiểm `/tmp/alive`), `mem_limit`, `cpus`, log `max-size`; redpanda 1g; image Postgres
+    `postgres:16.16-alpine`; không còn `app:app`, mật khẩu lấy từ `${DB_PASSWORD:?`, `${REPLICATION_PASSWORD:?`;
+    `may-*.env` có hai dòng mật khẩu trống, file mẫu đủ khoá.
+  - Script và file không commit: có `db/*.sh`, `scripts/db.sh`, `scripts/k10.sh`, `scripts/chaos-check.sh`; lệnh make
+    `promote rejoin sync-mode backup db-status chaos-check`; `infra/env/local-secrets.env` không bị track;
+    `.gitignore` bỏ qua `local-secrets.env`, `backups/`, `.k10-*.log`, `chaos-results/`.
+- Đo HA: `make chaos-check` (vòng 8) chạy trên hệ 3 node một máy đang chạy, khoảng 15–20 phút, nên không nằm trong
+  `make check`. Kết quả và bảng HA theo tầng ở mục 4.
+- Giao diện: repo không có công cụ test JavaScript. Logic thuần của `web/dashboard.html` và `web/pos.html` (danh sách
+  hàm ở `web/CLAUDE.md`: đọc đơn điệu, màu cạnh sơ đồ, trạng thái chi nhánh, chọn cổng vào, chế độ ghi hộ, kết quả gửi
+  một dòng phiếu, danh mục cảnh báo D-01..D-22, P-01..P-11 mỗi dòng ít nhất một kiểm) kiểm bằng `?selftest=1`: mở
+  `http://localhost/?selftest=1` hoặc `http://localhost/cn2/?selftest=1`, thanh bên / dưới phiếu ghi "Selftest: n/n đạt"
+  (và in ra console). **Chạy tay, không nằm trong `make check`.** Phần hiển thị kiểm bằng kịch bản chạy tay; phần server
+  phục vụ giao diện (`/api/trace`, `/api/movement/{movement_id}`, `kafka_ts`, `brokers_up`, `last_movement`,
+  `dead_letters`) có pytest như mọi phần khác.
 
 ## 2. Quy tắc và test chứng minh
 
@@ -59,8 +56,8 @@ code, không sửa kỳ vọng.
 | PT-02 | `tests/branch/test_change_stock.py`: `test_sale_writes_inventory_ledger_and_outbox_together`, `test_oversell_is_rejected_and_leaves_no_event` | xanh |
 | PT-03 | `tests/branch/test_relay.py`: `test_relay_marks_sent_only_after_send_succeeds`, `test_relay_send_failure_marks_nothing`, `test_event_written_during_send_stays_unsent`, `test_empty_outbox_does_not_call_send`; `tests/branch/test_movement.py` (vòng 4): `test_movement_shows_ledger_row_not_yet_sent`, `test_movement_sent_at_set_after_relay_confirms` | xanh |
 | PT-04 | `tests/replica/test_apply_event.py`: `test_duplicate_event_is_ignored`, `test_event_already_patched_by_gossip_is_logged_without_overwrite`; `tests/replica/test_merge_cells.py::test_merge_is_idempotent`; `tests/replica/test_trace.py` (vòng 4): `test_kafka_timestamp_is_stored_and_traced`, `test_duplicate_keeps_first_kafka_position`, `test_event_logged_after_patch_shows_both` | xanh |
-| PT-05 | `tests/replica/test_apply_event.py`: `test_older_event_arriving_late_does_not_overwrite_newer`, `test_newer_event_from_kafka_takes_over_patched_cell`; `tests/replica/test_merge_cells.py::test_merge_does_not_overwrite_newer_or_equal_cell`; `tests/replica/test_gossip.py::test_cell_where_this_replica_is_ahead_is_never_patched`; `tests/replica/test_trace.py` (vòng 4): `test_unknown_event_is_missing`, `test_skipped_event_is_superseded`, `test_inventory_exposes_cell_version` | xanh |
-| PT-06 | không có pytest (thứ tự ghi CSDL rồi commit nằm trong `workers/sink.py`); kiểm bằng K6, K7a, K7b: không mất sự kiện, bản trùng bị bỏ qua | đạt chạy tay (19/11/2026) |
+| PT-05 | `tests/replica/test_apply_event.py`: `test_older_event_arriving_late_does_not_overwrite_newer`, `test_newer_event_from_kafka_takes_over_patched_cell`; `tests/replica/test_merge_cells.py::test_merge_does_not_overwrite_newer_or_equal_cell`; `tests/replica/test_gossip.py::test_cell_where_this_replica_is_ahead_is_never_patched`; `tests/replica/test_trace.py` (vòng 4): `test_unknown_event_is_missing`, `test_skipped_event_is_superseded`, `test_inventory_exposes_cell_version`; vòng 8: `tests/replica/test_clock_skew.py` (3 trường hợp: heartbeat lệch giờ ±30 ngày không tràn `clock_offset_ms`, sự kiện có `node_time` cách 30 ngày không tràn `lag_ms` ở `/api/events`, `/api/overview`; đồng hồ chỉ để hiển thị) | xanh |
+| PT-06 | `tests/replica/test_dead_letter.py` (vòng 8, 18 trường hợp): JSON lỗi, thiếu trường, sai kiểu (7 ca: chuỗi thay số, `move_type` lạ, `node_time` không phải thời điểm, mã 0, mảng, `null`, chuỗi), CSDL từ chối vĩnh viễn (mã hàng không có) vào `dead_letter` kèm phân hoạch, offset, nội dung thô, lý do, không áp gì; nhận lại cùng thông điệp chỉ lưu một lần; thông điệp đúng vẫn áp; lỗi CSDL tạm thời (`OperationalError`, `PoolTimeout`, `InterfaceError`) và lỗi code (`ProgrammingError`) ném ra, không vào `dead_letter`; byte NUL, UTF-8 hỏng ghi được; `/api/stats`, `digest` có `dead_letters`. Thứ tự "ghi CSDL rồi mới commit", "lỗi tạm thời thì seek về đúng offset" nằm trong `workers/sink.py`: kiểm bằng K6, K7a, K7b (không mất sự kiện, bản trùng bị bỏ qua) và chạy tay mục "Thông điệp hỏng" (`docs/demo.md`) | xanh; chạy tay xem `docs/tests.md` mục 3 (vòng 8) |
 | PT-07 | `tests/branch/test_snapshot.py`: `test_branch_snapshot_matches_inventory_and_ledger`, `test_branch_snapshot_writes_nothing`; `tests/replica/test_gossip.py::test_branch_snapshot_with_wrong_branch_id_is_rejected`; vòng 4: `tests/branch/test_movement.py`: `test_unknown_movement_is_404`, `test_movement_writes_nothing`, `tests/replica/test_trace.py::test_cell_patched_by_reconcile`; phần "không ghi về chi nhánh, không gọi CSDL chi nhánh" kiểm khi tự duyệt (`workers/gossip.py` chỉ `GET`) | xanh |
 | PT-08 | `tests/branch/test_change_stock.py::test_same_request_id_is_applied_once` | xanh |
 | PT-09 | `tests/branch/test_change_stock.py::test_oversell_is_rejected_and_leaves_no_event` | xanh |
@@ -204,3 +201,70 @@ relay lỗi chờ 15 giây (bầu leader 6–10 giây), broker không chạy ch�
 giây), cảnh báo bị gộp tắt ngay và nhật ký ghi "gộp vào", cùng sự cố bật lại trong 10 giây nối dòng nhật ký cũ, chuyển
 cổng chỉ báo khi dò cổng lỗi (K14 pause), P-04 không hiện khi mở thẳng. Chưa đo riêng K12 (không gây lỗi). Số đo K3 lần
 đầu, K9, K15, D-15 lấy ở bản build trước các lần sửa ngưỡng này (K9 nay giống K7b).
+Vòng 8 `chore/hardening` (29–30/11/2026, 3 node một máy, sau `make local-reset`): `make check` 163 test xanh (142 cũ + 18
+`tests/replica/test_dead_letter.py` + 3 `tests/replica/test_clock_skew.py`), `make config` đạt (thêm kiểm vòng 8);
+selftest dashboard 83/83 (+3 D-22), POS 44/44 (+4: `switchGate`, P-04 "cổng vào vẫn sống"), cả bản `file://` lẫn bản đang
+chạy qua cổng vào (Edge headless qua DevTools). `make chaos-check` chính thức ĐẠT 9/9 (bảng ở mục 4), tổng 8 phút 19 giây.
+Kiểm công thức dấu vân tay trong shell trước lượt chính thức: trên hệ đang nghỉ ra `46705f0e`, đúng bằng `query_digest` của
+cả 3 bản sao. Chạy tay:
+- Thông điệp hỏng (`docs/demo.md`): bơm `{hỏng` và `{"branch_id":2}` bằng `rpk topic produce`: cả 3 bản sao có
+  `invalid_json@0:341`, `invalid_event@0:342`, log "THÔNG ĐIỆP HỎNG …", `RestartCount` sink 0 → 0, `/api/stats`
+  `dead_letters` 2; bán tiếp 3 đơn, 3 dấu vân tay khớp chi nhánh.
+- Mất CSDL bản sao A: dừng 10 giây thì sink đứng chờ pool (30 giây) rồi áp tiếp, không lỗi; dừng quá 30 giây thì log "Mất
+  CSDL bản sao (couldn't get a connection after 30.00 sec); đọc lại phân hoạch 2 offset 281", bật lại thì "Có lại CSDL bản
+  sao, áp tiếp"; `RestartCount` 0, `dead_letter` không thêm dòng, 3 dấu vân tay khớp.
+- Sink đọc tiếp sau khi có lại broker (`session.timeout.ms`), đo bằng chaos-check giữ lỗi 30/60/90 giây: mặc định 45 giây:
+  K7b 30 s → 13,3 giây, K9 30 s → 10,6 giây, K7b 60 s → **91,4 giây**, K9 90 s → **55,1 giây**; đặt 10 giây: K7b 60 s →
+  14,5 giây, K9 90 s → 14,0 giây, K7b, K9 30 s (lượt chính thức) → 15,0 và 13,7 giây. Chậm cũ chỉ xảy ra khi mất broker
+  lâu hơn phiên, khớp giả thuyết consumer group chờ hết phiên.
+- POS thật qua cổng A, `make pause N=b S=branch_api` 35 giây: POS giữ cổng `localhost` suốt (trước vòng 8: chuyển cổng vòng
+  quanh), chế độ "chờ" ở giây 5,7, "ghi hộ" ở giây 13,4.
+- K13 biến thể pause (`make pause N=a S=nginx`, không nằm trong chaos-check): dashboard chuyển sang `localhost:8012` sau
+  4,3 giây, POS sau 7,7 giây (4 giây chờ cộng 2 giây dò cổng).
+- Cỡ 375px: bốn tab dashboard rộng 375px. POS CN2 tràn 4px khi tồn đã lên ~395 (bảng hàng rộng 378px): lỗi có từ trước,
+  `.layout` ở màn hình hẹp dùng `1fr` trần; đổi `minmax(0, 1fr)`, bảng cuộn trong `.products`, trang rộng đúng 375px.
+- Lần chạy chaos-check đầu báo KHÔNG ĐẠT ở cut/heal "mất 66": lỗi của script (mã kịch bản lấy từ tên hiển thị có dấu cách,
+  log tách cột sai), sổ cái CN2 có đủ 66/66 `request_id`. Đã sửa (mã kịch bản lấy từ tên ngắn), chạy lại cả lượt.
+Chưa chạy lại tay K1, K2, K5, K6, K7c, K10b, K10c, K11, K12, K15 biến thể REJECTED và hai nơi cùng ghi (vòng 8 không đổi các
+đường đó; pytest tương ứng xanh; K3/K4, K7a, K7b, K8, K9, K10a, K13, K14, K15 nằm trong chaos-check).
+
+## 4. Số đo HA (vòng 8)
+
+Đo bằng `make chaos-check` (`scripts/chaos-check.sh`, cách đọc ở `docs/demo.md` mục 5 "Đo HA"), 30/11/2026, 3 node trên
+**một máy** (một miền lỗi: mất máy là mất tất cả). Mọi số tính bằng giây; mỗi kịch bản giữ lỗi 30 giây (K8 15, K13 20,
+K10a 3), bán 1 lượt mỗi 0,5 giây ở CN2. "Khớp lại" = 3 bản sao bằng đúng số của 3 chi nhánh. "Mất" = lượt đã báo thành
+công mà không có trong sổ cái.
+
+| Kịch bản | Lỗi | Phát hiện | Quầy không bán được | Dashboard qua cổng vào không xem được | Khớp lại sau | Sink đọc tiếp | Bán thành công / thử | Mất | Kết quả |
+|---|---|---|---|---|---|---|---|---|---|
+| cut/heal (K3, K4) | `make cut N=b` | 21,2 | 0 | 0 | 10,1 | — | 66/66 | 0 | ĐẠT |
+| K7a | dừng broker B (1/3) | — | 0 | 0 | 2,7 | — | 56/56 | 0 | ĐẠT |
+| K7b | dừng broker B, C (mất đa số) | 14,4 | 0 | 0 | 4,7 | 15,0 | 58/58 | 0 | ĐẠT |
+| K9 | dừng cả 3 broker | 6,9 | 0 | 0 | 5,7 | 13,7 | 58/58 | 0 | ĐẠT |
+| K8 | dừng sink B, bán, `seek replica-B --to end` | — | 0 | 0 | 12,4 | — | 35/35 | 0 | ĐẠT |
+| K13 | `make kill N=a S=nginx` | — | 0,9 | 3,4 | 2,9 | — | 38/39 | 0 | ĐẠT |
+| K14 | `make pause N=b S=branch_api` (chậm) | 18,2 | 17,2 | 0 | 2,6 | — | 14 (ghi hộ 5)/20 | 0 | ĐẠT |
+| K15 | giết `branch_api` và primary CSDL của B | 15,7 | 15,0 | 0 | 9,0 | — | 25 (ghi hộ 14)/34 | 0 | ĐẠT |
+| K10a | đồng bộ, giết primary CSDL CN2, 3 giây sau `make promote` | — | 4,7 | 0 | 7,5 | — | 13/14 | 0 | ĐẠT |
+
+"Phát hiện": cut, K14, K15 = bản sao A kết luận CN2 OFFLINE (đa số, PT-13); K7b, K9 = sink A mất broker (dashboard báo
+sau thêm 15 giây, D-02). "—": hệ tự chịu, không có tín hiệu riêng (K7a, K8), lỗi phía trình duyệt (K13: = thời gian
+chuyển cổng) hoặc người vận hành tự biết (K10a). K13 biến thể pause (chạy tay): dashboard chuyển cổng sau 4,3, POS 7,7.
+
+**Theo tầng:**
+
+| Tầng | Dự phòng | Chịu được | Phát hiện sau | Phục hồi sau | Mất gì | Điểm chết còn lại |
+|---|---|---|---|---|---|---|
+| Broker (Redpanda) | Cụm 3 broker, Raft, RF=3, `acks=all` có fsync | Mất 1/3: không gián đoạn (K7a). Mất 2/3 hay 3/3: quầy vẫn bán (outbox giữ), đối soát giữ số tồn đúng (K7b, K9) | Sink thấy 7–14; dashboard báo cụm mất đa số sau thêm 15 | Bật lại: 3 bản sao khớp chi nhánh sau 5–6 (thật ra đã khớp từ lúc đối soát); sink đọc tiếp 14–15 | Không mất sự kiện, chỉ nhật ký đến muộn. Mất dữ liệu đa số broker: mất nhật ký sự kiện chưa đọc, số tồn dựng lại bằng gossip, đối soát | Không (mất cả 3 broker vẫn bán, vẫn xem đúng số) |
+| Bản sao trung tâm | 3 bản, nginx chia tải và tự thử GET bản kế; gossip vá | Mất một node (cut, K3), sink dừng hay lỡ sự kiện (K8), mất CSDL bản sao (sink đọc lại đúng offset), thông điệp hỏng (dead_letter) | Bản sao khác kết luận chi nhánh cùng máy OFFLINE sau 21 | Khớp 10 sau khi cắm lại; gossip vá 12 | Không | Không (dashboard qua cổng vào 0 giây gián đoạn) |
+| Cổng vào (nginx) | 3 nginx giống hệt; trang đang mở biết mọi cổng, tự chuyển | Chết (K13 kill): dashboard 3,4, quầy 0,9; treo (pause): dashboard 4,3, POS 7,7 | = thời gian chuyển | Tự chuyển, không tự quay về | Không (lượt bán dở giữ `request_id`) | Trang mở MỚI khi cổng quen đã chết phải tự gõ cổng khác (production: một tên DNS nhiều bản ghi A hoặc VIP) |
+| Chi nhánh (`branch_api`, quầy qua cổng vào) | Ghi hộ lên bản sao (PT-14), RECOVERING khi bật lại | Treo (K14), chết cả api lẫn CSDL (K15) | Đa số kết luận OFFLINE sau 16–18 | Quầy bán lại (ghi hộ) sau 15–17; bật lại thì áp ghi hộ, 3 bản sao khớp sau 3–9 | 0 lượt đã báo thành công (5 và 14 lượt ghi hộ áp đủ) | 15–17 giây không bán được (timeout không phân biệt chậm với chết); quầy mở thẳng chi nhánh không ghi hộ được; mạng chia cắt thì hai nơi cùng ghi (lượt thừa REJECTED) |
+| CSDL chi nhánh | Standby streaming, fencing, chuỗi nhiều host | Mất primary (K10a) | Không tự phát hiện: người vận hành (dashboard D-21 sau promote: chưa có standby) | 4,7 không bán được (3 gõ lệnh + `make promote`); khớp 7,5 | 0 ở chế độ đồng bộ (PT-12); bất đồng bộ (mặc định) RPO > 0 (K10b: mất 7/7 lượt chưa sang standby) | Promote bằng tay; primary và standby chung một máy |
+
+**Có HA không?** Có, ở tầng broker, bản sao trung tâm và cổng vào: mất một phần tử bất kỳ của các tầng này, quầy vẫn bán,
+dashboard qua cổng vào gián đoạn tối đa vài giây, không mất lượt bán nào, số liệu tự khớp lại trong khoảng 15 giây. Tầng
+chi nhánh chịu được lỗi nhưng không liền mạch: quầy (mở qua cổng vào) không bán được 15–18 giây tới khi đa số kết luận
+chi nhánh chết, rồi bán bằng ghi hộ. Tầng CSDL chi nhánh không tự động: chịu được mất primary, không mất lượt bán ở chế độ
+đồng bộ, nhưng cần người chạy `make promote`. **Điểm chết còn lại:** (1) mọi số đo trên là một máy, mất máy là mất tất
+cả; (2) promote CSDL chi nhánh bằng tay; (3) trang mở mới phải biết một cổng còn sống; (4) quầy mở thẳng chi nhánh (không
+qua cổng vào) không có ghi hộ; (5) mạng chia cắt có thể làm hai nơi cùng ghi (phát hiện lúc áp lại, không chặn trước).

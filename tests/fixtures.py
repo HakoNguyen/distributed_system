@@ -1,4 +1,5 @@
 """Hàm dựng dữ liệu và đọc trạng thái dùng chung cho test."""
+import json
 import os
 
 import psycopg
@@ -21,6 +22,20 @@ def event(movement_id: int, qty_after: int, *, branch_id: int = 2, product_id: i
     return {"branch_id": branch_id, "movement_id": movement_id, "product_id": product_id,
             "move_type": move_type, "qty_delta": qty_delta, "qty_after": qty_after,
             "node_time": "2026-11-19T08:00:00+00:00"}
+
+
+def raw_event(drop: str | None = None, **overrides) -> bytes:
+    """Giá trị thô của một thông điệp trên Redpanda (bytes JSON như msg.value()); bỏ trường `drop`, ghi đè trường khác."""
+    e = event(7, qty_after=40) | overrides
+    e.pop(drop, None)
+    return json.dumps(e).encode()
+
+
+def dead_letters() -> list[dict]:
+    with pool.connection() as conn:
+        return conn.execute(
+            "SELECT kafka_partition, kafka_offset, raw, reason, error FROM dead_letter ORDER BY dead_letter_id"
+        ).fetchall()
 
 
 def cell(branch_id: int, product_id: int, last_movement: int, qty: int) -> dict:

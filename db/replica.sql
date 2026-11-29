@@ -103,3 +103,17 @@ CREATE TABLE handoff (
     UNIQUE (branch_id, request_id)                   -- POS gửi lại cùng request_id: chỉ lưu một lần
 );
 CREATE INDEX handoff_pending ON handoff (branch_id, handoff_id) WHERE status = 'PENDING';
+
+-- Thông điệp hỏng đọc từ Redpanda (vòng 8, PT-06): JSON lỗi, thiếu trường, sai kiểu, hoặc CSDL từ chối vĩnh viễn.
+-- Sink ghi vào đây rồi mới commit offset qua, để một thông điệp hỏng không làm sink chết và kẹt mãi ở offset đó.
+-- Lỗi CSDL tạm thời (mất kết nối) KHÔNG vào đây: sink đọc lại đúng offset đó. Không có lệnh phát lại.
+CREATE TABLE dead_letter (
+    dead_letter_id  BIGSERIAL   PRIMARY KEY,
+    kafka_partition INT         NOT NULL,
+    kafka_offset    BIGINT      NOT NULL,
+    raw             BYTEA,                 -- nội dung thô (BYTEA: TEXT không nhận byte NUL, UTF-8 hỏng)
+    reason          TEXT        NOT NULL CHECK (reason IN ('invalid_json', 'invalid_event', 'apply_error')),
+    error           TEXT,                  -- chi tiết lỗi, tối đa 500 ký tự
+    received_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (kafka_partition, kafka_offset) -- nhận lại cùng thông điệp (chưa kịp commit) chỉ lưu một lần
+);

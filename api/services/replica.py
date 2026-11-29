@@ -4,15 +4,18 @@ Nghiệp vụ của MỘT bản sao trung tâm: áp sự kiện, ghi heartbeat, 
 Bản sao KHÔNG giữ bản chính của tồn kho và KHÔNG gọi thẳng CSDL của chi nhánh.
 Nó chỉ đọc/ghi CSDL của chính mình: bảng tổng hợp dựng lại từ sự kiện.
 """
+import json
 from datetime import datetime, timezone
 
+import psycopg
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
+from pydantic import ValidationError
 
 from common.config import (NODE_NAME, NODE_TIMEOUT_S, RECONCILE_AFTER_S, REPLICA_NAMES, SINK_STALE_S,
                            SUSPECT_AFTER_S, VIEW_STALE_S)
 from common.db import pool
-from common.models import BranchView, HandoffAck, HandoffSale, Heartbeat, SnapshotCell
+from common.models import BranchView, HandoffAck, HandoffSale, Heartbeat, MovementEvent, SnapshotCell
 
 
 # ---------------------------------------------------------------------------
@@ -48,6 +51,39 @@ def apply_event(e: dict, partition: int | None = None, offset: int | None = None
                             "node_time": e["node_time"]}], "kafka")
         conn.execute("UPDATE sink_stats SET processed = processed + 1, last_event_at = now()")
         return "new"
+
+
+def handle_message(raw: bytes | None, partition: int, offset: int, kafka_ts: datetime | None = None) -> str:
+    """Một thông điệp thô đọc từ Redpanda (vòng 8, PT-06). Trả 'new', 'duplicate' hoặc 'dead_letter'; sink commit offset
+    sau khi hàm này trả về. Thông điệp hỏng (JSON lỗi, sai dạng, CSDL từ chối vĩnh viễn) vào dead_letter để sink không
+    kẹt mãi ở offset đó. Lỗi CSDL tạm thời (OperationalError, gồm PoolTimeout; InterfaceError) và lỗi code
+    (ProgrammingError) thì ném ra: không phải lỗi của thông điệp, không được nuốt vào dead_letter."""
+    try:
+        data = json.loads(raw)  # bytes không phải UTF-8: UnicodeDecodeError, cũng là ValueError
+        if not isinstance(data, dict):
+            raise ValueError(f"không phải object JSON: {type(data).__name__}")
+    except (TypeError, ValueError) as e:
+        return record_dead_letter(partition, offset, raw, "invalid_json", str(e))
+    try:
+        event = MovementEvent.model_validate(data).model_dump(mode="json")  # node_time về lại chuỗi ISO như relay gửi
+    except ValidationError as e:
+        return record_dead_letter(partition, offset, raw, "invalid_event", str(e))
+    try:
+        return apply_event(event, partition, offset, kafka_ts)
+    except (psycopg.DataError, psycopg.IntegrityError) as e:  # transaction của apply_event đã rollback
+        return record_dead_letter(partition, offset, raw, "apply_error", str(e))
+
+
+def record_dead_letter(partition: int, offset: int, raw: bytes | None, reason: str, error: str) -> str:
+    """Một câu INSERT, ngoài transaction của apply_event. Nhận lại cùng (phân hoạch, offset) thì không ghi thêm."""
+    with pool.connection() as conn:
+        conn.execute(
+            """INSERT INTO dead_letter (kafka_partition, kafka_offset, raw, reason, error)
+               VALUES (%s, %s, %s, %s, %s)
+               ON CONFLICT (kafka_partition, kafka_offset) DO NOTHING""",
+            (partition, offset, raw, reason, error.replace("\x00", "")[:500]),
+        )
+    return "dead_letter"
 
 
 def merge_cells(conn, rows: list[dict], source: str) -> int:
@@ -334,7 +370,7 @@ def query_nodes(conn):
                   extract(epoch FROM now() - n.last_seen)::float       AS age_s,
                   -- giờ chi nhánh trừ giờ bản sao lúc nhận heartbeat.
                   -- Gồm cả lệch đồng hồ lẫn thời gian gói tin đi trên mạng.
-                  round(extract(epoch FROM n.node_time - n.last_seen) * 1000)::int AS clock_offset_ms,
+                  round(extract(epoch FROM n.node_time - n.last_seen) * 1000)::bigint AS clock_offset_ms,
                   s.snapshot_updated_at, s.last_movement
            FROM node_status n
            LEFT JOIN (SELECT branch_id, max(updated_at) AS snapshot_updated_at,
@@ -398,7 +434,7 @@ def query_events(conn, limit=30):
     return conn.execute(
         """SELECT e.*, p.name AS product_name,
                   -- trễ từ lúc chi nhánh ghi nhận tới lúc bản sao này nhận được
-                  round(extract(epoch FROM e.received_at - e.node_time) * 1000)::int AS lag_ms
+                  round(extract(epoch FROM e.received_at - e.node_time) * 1000)::bigint AS lag_ms
            FROM event_log e JOIN product p USING (product_id)
            WHERE e.move_type <> 'INIT'
            ORDER BY e.received_at DESC, e.movement_id DESC
@@ -446,7 +482,10 @@ def query_digest(conn):
 def query_stats(conn):
     return conn.execute(
         """SELECT processed, duplicates, last_event_at,
-                  broker_ok, broker_lost_at, lag, broker_checked_at, brokers_up
+                  broker_ok, broker_lost_at, lag, broker_checked_at, brokers_up,
+                  -- thông điệp hỏng sink đã bỏ qua (vòng 8), cho cảnh báo D-22
+                  (SELECT count(*) FROM dead_letter)::int AS dead_letters,
+                  (SELECT max(received_at) FROM dead_letter) AS last_dead_letter_at
            FROM sink_stats"""
     ).fetchone()
 

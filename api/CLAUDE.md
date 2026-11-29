@@ -13,9 +13,10 @@ Một image, bốn tiến trình (`infra/compose.yml`). Mục cần đọc: `doc
   vòng 7: `db_status` (một câu SELECT: vai trò, `synchronous_standby_names`, `pg_stat_replication`, timeline) qua hàm thuần
   `summarize_db`, trả trong `/api/status` trường `db`.
   `services/replica.py`: `apply_event`, heartbeat, truy vấn dashboard; ghi hộ `store_handoff`, `query_handoff`,
-  `record_handoff_ack`.
+  `record_handoff_ack`; vòng 8: `handle_message` (sink gọi với bytes thô: JSON lỗi, sai dạng `MovementEvent`, CSDL từ
+  chối vĩnh viễn thì `record_dead_letter`; lỗi CSDL tạm thời, lỗi code thì ném ra).
 - `workers/relay.py` (`python -m workers.relay`), `workers/sink.py` (`python -m workers.sink`) chạy thành container
-  riêng; `workers/heartbeat.py` là luồng nền trong `branch_api`; `workers/gossip.py` (gossip với bản sao khác, đối
+  riêng (sink vòng 8: lỗi CSDL tạm thời thì `seek` về đúng offset, chờ 1 giây, đọc lại; `session.timeout.ms=10000`); `workers/heartbeat.py` là luồng nền trong `branch_api`; `workers/gossip.py` (gossip với bản sao khác, đối
   soát với chi nhánh khi mất broker, `view_loop` kéo góc nhìn của bản sao khác cho bộ phát hiện lỗi) là luồng nền
   trong `replica_api`; `workers/recovery.py` (vòng 6) là luồng nền trong `branch_api`: mỗi 2 giây kéo
   `GET /api/handoff` của mọi bản sao song song, gọi `recovery_once`, ack sau khi đã commit. Luật merge snapshot duy

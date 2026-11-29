@@ -105,7 +105,7 @@
   #selftest { display: none; margin: .5rem 1rem; padding: .4rem .7rem; border-radius: 8px; font-size: .85rem; font-weight: 600; }
 
   @media (max-width: 900px) {
-    .layout { grid-template-columns: 1fr; padding: 1rem; }
+    .layout { grid-template-columns: minmax(0, 1fr); padding: 1rem; }   /* 1fr trần: bảng hàng kéo cả trang tràn ngang */
     .ticket { position: static; }
     .products, #lines { max-height: none; }
     header, #link { padding-left: 1rem; padding-right: 1rem; }
@@ -168,7 +168,7 @@ const newRequestId = () =>
 
 // ---------------------------------------------------------------------------
 // Cổng vào (vòng 5): mở qua nginx dưới /cnX/ thì gọi API qua cổng đang dùng; cổng không trả lời (lỗi mạng, quá
-// 4 giây) thì chuyển sang cổng kế tiếp trong GATEWAYS. Lượt bán lỗi mạng giữ request_id (settle), bấm Thanh toán
+// 4 giây) và dò /lb/gateways.json cũng lỗi (vòng 8) thì chuyển sang cổng kế tiếp trong GATEWAYS. Lượt bán lỗi mạng giữ request_id (settle), bấm Thanh toán
 // lại thì gửi qua cổng mới mà không trừ hai lần (PT-08). Mở thẳng chi nhánh (:8001) thì như cũ. Hàm thuần: selftest.
 // ---------------------------------------------------------------------------
 const posPrefix = (path) => (path.match(/^\/cn\d+\//) || [""])[0];
@@ -179,6 +179,14 @@ function gateList(origin, listed) {
 // Cổng `failed` vừa lỗi: chỉ chuyển nếu nó vẫn là cổng đang dùng (i). Nhiều lời gọi tới cùng cổng chết hết giờ cùng
 // lúc (làm mới mỗi 1,5 giây cộng lượt bán) thì chỉ lời gọi đầu tiên chuyển, không nhảy qua mọi cổng.
 const nextGate = (gates, i, failed = i) => (failed === i ? (i + 1) % gates.length : i);
+// Vòng 8: lời gọi lỗi mạng hay quá giờ thì dò cổng trước (alive = /lb/gateways.json trả lời). Cổng còn sống nghĩa là
+// chi nhánh phía sau chậm (pause, K14): không chuyển cổng, để lỗi tính vào `fails` và đi đường ghi hộ (PT-13, PT-14).
+const switchGate = (gates, i, failed, alive) => (alive ? i : nextGate(gates, i, failed));
+async function probeGate(g) {
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 2000);
+  try { return (await fetch(`${g}/lb/gateways.json`, { cache: "no-store", signal: ctl.signal })).ok; }
+  catch { return false; } finally { clearTimeout(tm); }
+}
 const PREFIX = posPrefix(location.pathname);
 let gates = [location.origin], gi = 0;
 
@@ -192,13 +200,22 @@ async function call(path, opts = {}, prefix = PREFIX) {
   try {
     return await fetch(url, { cache: "no-store", ...opts, signal: ctl.signal });
   } catch (e) {
+    clearTimeout(t);
     if (gates.length > 1) {
-      if (at === gi) toast(`Cổng vào ${gates[at]} không trả lời, chuyển sang ${gates[nextGate(gates, gi)]}. ` +
-                           "Dòng chưa chắc đã gửi giữ nguyên mã, bấm Thanh toán lại.", true);
-      // Cổng có thể vẫn sống mà chi nhánh phía sau treo (đo ở K14): chỉ dò lỗi mới cảnh báo
-      if (at === gi) { gateLost = gates[at]; probeGates(); }
-      gi = nextGate(gates, gi, at);
-      e.gateSwitched = true;
+      const alive = await probeGate(gates[at]);
+      if (alive) {
+        e.slow = true;
+        if (at === gi) toast(`Chi nhánh trả lời chậm (quá 4 giây); cổng vào ${gates[at]} vẫn sống nên không chuyển cổng. ` +
+                             "Dòng chưa chắc đã gửi giữ nguyên mã, bấm Thanh toán lại.", true);
+      } else {
+        if (at === gi) {
+          toast(`Cổng vào ${gates[at]} không trả lời, chuyển sang ${gates[nextGate(gates, gi)]}. ` +
+                "Dòng chưa chắc đã gửi giữ nguyên mã, bấm Thanh toán lại.", true);
+          gateLost = gates[at]; probeGates();
+        }
+        gi = switchGate(gates, gi, at, false);
+        e.gateSwitched = true;
+      }
     }
     throw e;
   } finally { clearTimeout(t); }
@@ -277,7 +294,7 @@ async function postHandoff(l) {
 // ---------------------------------------------------------------------------
 // Cảnh báo P-01..P-10 (vòng 6b, docs/demo.md mục 5 "Danh mục cảnh báo"). Hàm thuần, kiểm bằng ?selftest=1.
 // ctx: st (/api/status lần làm mới này; null khi chi nhánh không trả lời), recovery (lần biết cuối), mode (posMode),
-// verdict, replica, central, gates { list, cur, down, lost }, acked (Set request_id đã bấm "Đã biết"), localError.
+// verdict, replica, central, gates { list, cur, down, lost }, acked (Set request_id đã bấm "Đã biết"), localError, slow (vòng 8).
 // seen: lúc trang thấy lần đầu cảnh báo không có mốc server (giữ giữa các lần gọi, quên khi cảnh báo hết).
 // ---------------------------------------------------------------------------
 const SEV = { warn: 1, bad: 2 };
@@ -295,7 +312,8 @@ function posAlerts(c, now, seen = {}) {
       since: l.seconds_since_ok == null ? null : now - l.seconds_since_ok * 1000, text: `Bản sao máy ${l.name} mất liên lạc (heartbeat không tới).` }); });
   }
   // Mở thẳng chi nhánh: không ghi hộ được, P-10 đã báo
-  if (c.mode === "waiting" && !c.direct) out.push({ id: "waiting", s: "bad", since: null, text: `Không gọi được chi nhánh. Trung tâm: ` +
+  if (c.mode === "waiting" && !c.direct) out.push({ id: "waiting", s: "bad", since: null, text: "Không gọi được chi nhánh" +
+    (c.slow ? " (chi nhánh không trả lời trong 4 giây, cổng vào vẫn sống: không chuyển cổng)" : "") + ". Trung tâm: " +
     `${c.verdict === "SUSPECT" ? "nghi ngờ, chưa đủ đa số" : c.verdict === "ONLINE" ? "vẫn thấy chi nhánh sống" : "chưa hỏi được"}. ` +
     "Chưa ghi hộ: giữ phiếu và chờ (đa số kết luận mất liên lạc sau khoảng 15 giây)." });
   if (c.mode === "handoff") out.push({ id: "handoff", s: "warn", since: null,
@@ -552,13 +570,13 @@ function showProducts(inv) {
 }
 
 let lastMode = "local";
-let lastSt = null, localError = null;     // lastSt: /api/status lần làm mới gần nhất mà chi nhánh trả lời
+let lastSt = null, localError = null, slow = false;  // lastSt: /api/status lần làm mới gần nhất mà chi nhánh trả lời; slow: lỗi gần nhất là chi nhánh chậm, cổng còn sống
 let acked = (() => { try { return loadAcked(localStorage); } catch { return new Set(); } })();
 const seenAlerts = {}, gateDown = {};
 let gateLost = null;
 function showAlerts() {
   const now = Date.now();
-  renderAlerts(posAlerts({ st: fails ? null : lastSt, recovery, mode: currentMode(), direct: !PREFIX, verdict, replica: replicas[ri], central,
+  renderAlerts(posAlerts({ st: fails ? null : lastSt, recovery, mode: currentMode(), direct: !PREFIX, verdict, replica: replicas[ri], central, slow,
     gates: { list: gates, cur: gi, down: gateDown, lost: gateLost }, acked, localError }, now, seenAlerts), fails ? null : lastSt);
 }
 async function refresh() {
@@ -567,12 +585,12 @@ async function refresh() {
     // 502–504 (nginx: chi nhánh không trả lời) cũng là lỗi của chi nhánh
     if (!invR.ok || !stR.ok) throw new Error(`chi nhánh trả ${invR.ok ? stR.status : invR.status}`);
     const [inv, st] = [await invR.json(), await stR.json()];
-    fails = 0; recovery = st.recovery; central = null; lastSt = st; localError = null;
+    fails = 0; recovery = st.recovery; central = null; lastSt = st; localError = null; slow = false;
     showProducts(inv);
     renderLink(st);
   } catch (e) {
     // call() vừa chuyển cổng thì đã tự báo và không tính là chi nhánh lỗi; lần làm mới sau đi cổng mới
-    if (!e.gateSwitched) fails++;
+    if (!e.gateSwitched) { fails++; slow = !!e.slow; }
     if (fails >= HANDOFF_AFTER_FAILS && PREFIX && BRANCH) await refreshCentral();
     else if (!PREFIX && !e.gateSwitched) localError ??= Date.now();
   }
@@ -723,6 +741,16 @@ function selftest() {
   });
   T("P-11 standby đang streaming, hoặc chi nhánh cũ chưa có db: không cảnh báo", () =>
     posAlerts(pctx({ st: pst({ db: dbs("sync", true) }) }), now, {}).length === 0 && posAlerts(pctx(), now, {}).length === 0);
+  // Vòng 8: quá giờ thì dò cổng trước khi chuyển. switchGate(gates, i, failed, alive): alive = dò /lb/gateways.json được
+  T("cổng còn sống (dò được) mà chi nhánh chậm: không chuyển cổng", () => switchGate(["a", "b", "c"], 0, 0, true) === 0);
+  T("cổng chết (dò lỗi): sang cổng kế tiếp, quay vòng", () =>
+    switchGate(["a", "b", "c"], 0, 0, false) === 1 && switchGate(["a", "b"], 1, 1, false) === 0);
+  T("lỗi muộn của cổng đã bỏ: không nhảy thêm cổng", () => switchGate(["a", "b", "c"], 1, 0, false) === 1);
+  T("P-04 chi nhánh chậm mà cổng vẫn sống: báo chậm, không báo cổng", () => {
+    const l = posAlerts(pctx({ st: null, mode: "waiting", verdict: "SUSPECT", slow: true }), now, {});
+    const a = pone(l, "waiting");
+    return a && a.text.includes("cổng vào vẫn sống") && !l.some((x) => x.id.startsWith("gate"));
+  });
   T("mốc trang thấy giữ từ lần đầu, hết cảnh báo thì quên", () => {
     const seen = {}, c = pctx({ st: null, mode: "waiting" });
     posAlerts(c, now, seen);

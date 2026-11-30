@@ -5,7 +5,8 @@ Mục tiêu trước mắt (đã xong ở vòng 8): xử lý hai câu hỏi củ
 
 ## 1. Tiến độ
 
-**Kế hoạch chính (vòng 0–8) đã xong.** Còn lại là mục 7 "Để sau" (mỗi việc một vòng mới, đi đủ bốn bước), và chạy lại trên 2–3 máy thật khi có máy.
+**Kế hoạch chính (vòng 0–8) đã xong. Vòng tiếp theo: vòng 9.** Vòng 9, 10 tăng tính ứng dụng thực tế (danh mục và giá do
+trụ sở quản lý, doanh thu, điều chuyển hàng giữa chi nhánh). Còn lại là mục 7 "Để sau" và chạy lại trên 2–3 máy thật.
 
 | Vòng | Phạm vi | Nhánh | Việc | Quy tắc | Kịch bản | Trạng thái |
 |---|---|---|---|---|---|---|
@@ -19,7 +20,9 @@ Mục tiêu trước mắt (đã xong ở vòng 8): xử lý hai câu hỏi củ
 | 6 | `branch`, `replica`, `web` | `ha/hinted-handoff` | Chi nhánh sập vẫn bán: ghi hộ ở bản sao, chi nhánh phục hồi ở RECOVERING rồi kéo về áp theo thứ tự | PT-14 | K15 | xong, đã merge (PR #9); 131 test, selftest dashboard 38/38, POS 19/19; K1–K15 (cả biến thể REJECTED, hai nơi cùng ghi) đạt trên 3 node một máy |
 | 6b | `web`, `replica`, `branch` | `web/failure-alerts` | Cảnh báo đủ mọi trường hợp lỗi trên dashboard và POS, nhật ký sự cố, danh mục cảnh báo trong `docs/` | — | K3–K15 hiện đúng cảnh báo | xong, đã merge (PR #10); danh mục D-01..D-20, P-01..P-10 (`docs/demo.md` mục 5); selftest dashboard 78/78, POS 35/35; 131 test (không đổi server); K1–K15 chạy tay trên 3 node một máy, số đo ở `docs/tests.md` |
 | 7 | `infra`, `docs` | `infra/production-local` | Standby đồng bộ cho CSDL chi nhánh; vệ sinh vận hành; giám sát (tuỳ chọn); kiến trúc mục tiêu production trên giấy | PT-12 | K10a, K10b, K10c | xong, đã merge (PR #11); 142 test (131 + 11), `make config` đạt (thêm kiểm vòng 7); selftest dashboard 80/80, POS 40/40; K10a thiếu 0/113 lượt đã báo thành công, K10b sync p50 3,3 ms / async 2,7 ms, K10c đạt; K1–K15 chạy lại trên 3 node một máy (`docs/tests.md`); RAM 1,36 GB lúc nghỉ (28 container); giám sát đã cắt, ghi lên giấy (`docs/spec.md` mục 9) |
-| 8 | `replica`, `scripts`, `docs` | `chore/hardening` | `dead_letter`, `scripts/chaos-check.sh` có đo thời gian gián đoạn, chốt tài liệu | PT-06 | `chaos-check.sh` | đã code (30/11/2026), chờ commit; 163 test (142 + 21), `make config` đạt; selftest dashboard 83/83, POS 44/44; `make chaos-check` ĐẠT 9/9, mất 0 lượt đã báo thành công (bảng HA ở `docs/tests.md` mục 4); sink đọc tiếp sau khi có lại broker 14–15 giây (trước: 55–91 giây khi mất broker lâu); ba lỗi còn mở đã sửa, mục 6 gọn thành ba nhóm |
+| 8 | `replica`, `scripts`, `docs` | `chore/hardening` | `dead_letter`, `scripts/chaos-check.sh` có đo thời gian gián đoạn, chốt tài liệu | PT-06 | `chaos-check.sh` | xong, đã merge (PR #12); 163 test (142 + 21), `make config` đạt; selftest dashboard 83/83, POS 44/44; `make chaos-check` ĐẠT 9/9, mất 0 lượt đã báo thành công (bảng HA ở `docs/tests.md` mục 4); sink đọc tiếp sau khi có lại broker 14–15 giây (trước: 55–91 giây khi mất broker lâu); ba lỗi còn mở đã sửa, mục 6 gọn thành ba nhóm |
+| 9 | `branch`, `replica`, `infra`, `web` | `feat/catalog-pricing` | Trụ sở quản lý danh mục và giá, phát qua topic compacted `catalog`; lượt bán ghi giá tại thời điểm bán; tổng tiền ở POS, doanh thu theo chi nhánh trên dashboard | PT-15 | K16, K17 | chưa làm |
+| 10 | `branch`, `replica`, `web` | `feat/transfer-saga` | Điều chuyển hàng giữa chi nhánh bằng Saga: gợi ý điều chuyển, xuất, đang đi đường, nhận, huỷ và bù (có thể tách 10a luồng chính, 10b huỷ/quá hạn/giao diện) | PT-16 | K18, K19, K20 | chưa làm |
 
 Xong một vòng thì sửa cột "Trạng thái" ở bảng này, dòng "Vòng tiếp theo" ở trên, và các bảng trạng thái trong
 [tests.md](tests.md).
@@ -319,6 +322,69 @@ Xong khi: K10a không mất lượt bán nào đã báo thành công; K10b đo �
 - Gọn mục 6 thành ba nhóm: "Giả định chưa kiểm", "Giới hạn đã biết", "Lỗi còn mở".
 - Cập nhật `docs/spec.md` (ba kênh, cụm broker, giới hạn mới), `db.md`, `api.md`, `demo.md`.
 
+### Vòng 9 – Danh mục và giá do trụ sở quản lý (`feat/catalog-pricing`)
+
+Vì sao: chuỗi bán lẻ thật quản danh mục và giá tập trung (dữ liệu chủ), cửa hàng chỉ bán theo danh mục được phát xuống,
+mất mạng vẫn bán bằng danh mục cũ. Hiện MiniGo nạp danh mục cố định từ `db/product.sql`, lượt bán không có giá, nên không
+có tổng tiền, không có doanh thu: thiếu tính ứng dụng. Vòng này cũng dựng sẵn phần "chi nhánh nhận sự kiện từ Redpanda"
+mà vòng 10 cần.
+
+| Việc | File |
+|---|---|
+| Danh mục có giá (số nguyên, đồng), trạng thái bán/ngừng bán, phiên bản; nguồn ghi duy nhất là topic compacted `catalog` (khoá = mã hàng). Dashboard gửi thay đổi qua bản sao, bản sao đưa vào topic; chi nhánh và mọi bản sao có consumer `catalog`, chỉ áp phiên bản mới hơn | `db/*.sql`, `common/models.py`, `api/services/*.py`, `api/routers/replica.py`, `api/workers/` (consumer catalog), `infra/compose.yml` (`topic-init` tạo `catalog` với `cleanup.policy=compact`) |
+| Lượt bán (kể cả ghi hộ, vòng 6) ghi **giá tại thời điểm bán** vào sổ cái và sự kiện; đổi giá sau không sửa phiếu cũ | `db/branch.sql`, `api/services/branch.py`, `api/services/replica.py` (event_log, ghi hộ) |
+| POS: hiện giá, tổng tiền phiếu, không cho bán mặt hàng đã ngừng bán; ghi rõ phiên bản danh mục đang dùng | `web/pos.html` |
+| Dashboard: tab **Danh mục** (thêm mặt hàng, đổi giá, ngừng bán, sửa ngưỡng đặt hàng); **doanh thu theo chi nhánh trong ngày** ở Tổng quan; chi nhánh nào đang dùng danh mục cũ | `web/dashboard.html` |
+| Chi nhánh mới hoặc mất dữ liệu đọc lại topic compacted từ đầu là có danh mục mới nhất | `api/workers/`, `docs/demo.md` |
+
+Quy tắc mới, ghi vào `docs/spec.md` mục 8 ở `/test-first`: **PT-15** danh mục chỉ có một nguồn ghi (topic `catalog`);
+mỗi node áp thay đổi theo phiên bản tăng dần, áp lại hay nhận lệch thứ tự không đổi kết quả; lượt bán ghi giá tại thời
+điểm bán, đổi giá sau không sửa phiếu đã có.
+
+Test viết trước: áp thay đổi danh mục lũy đẳng, bỏ phiên bản cũ đến sau; lượt bán và lượt ghi hộ ghi đúng giá lúc bán;
+doanh thu tính đúng khi giá đổi giữa ngày; mặt hàng ngừng bán bị chặn bán với mã lỗi rõ ràng; chi nhánh dựng lại danh
+mục từ topic.
+
+Kịch bản mới:
+- **K16** – trụ sở thêm mặt hàng mới và đổi giá khuyến mãi; quầy ở cả 3 chi nhánh thấy trong vài giây; bán thì tổng tiền
+  và doanh thu theo giá mới.
+- **K17** – CN2 mất mạng (`make cut N=b`) đúng lúc trụ sở đổi giá: CN2 vẫn bán bằng giá cũ, dashboard ghi CN2 dùng danh
+  mục cũ; `make heal` thì CN2 tự cập nhật; doanh thu ghi đúng giá cũ cho các lượt bán lúc mất mạng.
+
+Ngoài phạm vi (ghi vào `docs/spec.md` mục "phạm vi"): thanh toán, hoá đơn, thuế, khuyến mãi theo điều kiện, nhiều quầy.
+
+Xong khi: K16, K17 đạt; K1–K15, K10a–c vẫn đạt; `make chaos-check` vẫn ĐẠT; `make check` xanh.
+
+### Vòng 10 – Điều chuyển hàng giữa chi nhánh bằng Saga (`feat/transfer-saga`)
+
+Vì sao: chi nhánh này sắp hết hàng, chi nhánh kia còn thừa thì chuyển hàng qua lại thay vì đặt nhà cung cấp; phần mềm
+quản lý kho thật có "hàng đang đi đường" cho việc này. Đây là **giao dịch trải trên hai chi nhánh**: không dùng được
+transaction CSDL, 2PC thì chặn khi một bên mất mạng, nên dùng **Saga** (chuỗi bước, mỗi bước một transaction cục bộ, có
+bước bù). Lấp khoảng trống giao dịch phân tán so với repo tham khảo `4ustintr/BTL_Distributed_Application`.
+
+| Việc | File |
+|---|---|
+| Phiếu điều chuyển với các trạng thái chỉ đi tới: tạo → CN nguồn **xuất** (trừ tồn, biến động `TRANSFER_OUT`) → **đang đi đường** → CN đích **nhận** (cộng tồn, `TRANSFER_IN`); huỷ hoặc quá hạn **trước khi xuất** thì bù (không để lại giữ chỗ); **đã xuất thì không huỷ được** (bước then chốt), muốn trả thì tạo phiếu ngược | `db/*.sql`, `common/models.py`, `api/services/*.py`, `api/routers/*.py`, `api/workers/` |
+| Dashboard: **gợi ý điều chuyển** từ bảng "Cần đặt thêm" (chi nhánh thiếu, chi nhánh thừa), nút tạo phiếu; tồn toàn chuỗi tính cả **hàng đang đi đường**; theo dõi phiếu | `web/dashboard.html` |
+| POS: CN nguồn thấy phiếu cần xuất, bấm Xuất; CN đích thấy phiếu sắp đến, bấm Nhận | `web/pos.html` |
+
+Quy tắc mới: **PT-16** tổng tồn toàn chuỗi (tại chi nhánh cộng đang đi đường) bảo toàn qua điều chuyển: hàng không mất,
+không nhân đôi; mỗi bước áp đúng một lần (gửi lại không trừ hay cộng thêm); trạng thái phiếu chỉ đi tới; sau khi xuất
+không huỷ.
+
+Kịch bản mới:
+- **K18** – luồng chính: dashboard gợi ý chuyển mì từ CN1 sang CN2, tạo phiếu, CN1 xuất, CN2 nhận; tồn toàn chuỗi không
+  đổi trong suốt quá trình.
+- **K19** – huỷ hoặc quá hạn trước khi xuất: bước bù chạy, không để lại giữ chỗ; thử huỷ sau khi xuất thì bị từ chối.
+- **K20** – CN2 mất mạng lúc hàng đang đi đường: phiếu chờ, CN1 và trung tâm vẫn chạy; có mạng lại thì CN2 nhận được,
+  hàng không mất, không nhân đôi.
+
+Cần chọn ở `/plan-task`: biên đạo qua Redpanda (chi nhánh nghe sự kiện của nhau, hợp kiến trúc không có HQ) hay điều
+phối (một bên nắm trạng thái phiếu); ai tạo phiếu; nếu quá lớn thì tách 10a (luồng chính, K18, K20) và 10b (huỷ, quá
+hạn, giao diện, K19).
+
+Xong khi: K18–K20 đạt; K1–K17 vẫn đạt; `make chaos-check` vẫn ĐẠT; `make check` xanh.
+
 ## 6. Giả định, giới hạn, lỗi còn mở
 
 Gọn lại ở vòng 8 thành ba nhóm. Mỗi giới hạn có phần giải thích ở `docs/spec.md` mục 6; số đo HA ở `docs/tests.md` mục 4.
@@ -380,11 +446,10 @@ môi trường, loại biến động) đặt ở `/plan-task` như mọi vòng:
    vẫn chặn xuất, chuyển kho. Lý do: khách cầm hàng ra quầy là hàng có thật, POS thật không chặn bán. Phải đổi PT-09,
    PT-14 ở `docs/spec.md` trước; đụng K15 biến thể REJECTED, `test_change_stock`, `test_handoff`, POS, dashboard.
 2. Khóa nội bộ dùng chung cho heartbeat, ghi hộ, snapshot, digest (hiện không có xác thực nào); đăng nhập thu ngân ở POS.
-3. Chuyển kho giữa chi nhánh bằng Saga (`TRANSFER_OUT` → `TRANSFER_IN`, bù bằng `TRANSFER_CANCEL`): lấp khoảng trống
-   giao dịch phân tán so với repo tham khảo `4ustintr/BTL_Distributed_Application`.
+3. ~~Chuyển kho giữa chi nhánh bằng Saga~~ Thành vòng 10 (mục 5).
 4. Migration đánh số thay cho `make reset` khi đổi schema.
 5. Gossip so dấu vân tay theo từng chi nhánh, chỉ kéo phần lệch; script sinh nhiều mã hàng để đo lại.
-6. Danh mục sản phẩm phát từ trung tâm qua topic compacted `catalog`.
+6. ~~Danh mục sản phẩm phát từ trung tâm qua topic compacted `catalog`~~ Thành vòng 9 (mục 5), kèm giá và doanh thu.
 
 - Chạy lại toàn bộ trên 2–3 máy thật khi có máy: chỉ đổi file env, code giữ nguyên.
 

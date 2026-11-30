@@ -92,6 +92,11 @@ Các bước chạy tay ở [demo.md](demo.md). "Đạt" ghi kèm ngày và các
 | K13 | Mất cổng vào, client tự chuyển | 5 | đạt trên 3 node một máy (27/11/2026, Edge headless qua DevTools): `make kill N=a S=nginx` thì dashboard chuyển sang `localhost:8012` sau 2,7 giây, vẫn làm mới mỗi 2 giây, vệt `C A B`, bảng bản sao 3 dòng khớp; `make pause` thì chuyển sau ~6 giây; POS qua cổng A bị pause: lượt bán giữ `request_id`, gửi lại qua 8012 thành công, tồn 141 → 140, một dòng sổ cái (PT-08), kể cả sau `unpause` |
 | K14 | Chậm hay chết, kết luận theo đa số | 5 | đạt trên 3 node một máy (27/11/2026): pause CN2: kết luận SUSPECT ở giây 7–10, OFFLINE ở 13–17, unpause về ONLINE ≤ 4 giây; kill CN2: SUSPECT ở 3–7, OFFLINE ở 11–14, container không tự bật lại, start về ONLINE ≤ 6 giây; biến thể `tre.sh on 0 replica-a 100`: góc nhìn A SUSPECT rồi OFFLINE, kết luận ONLINE ở cả 3 bản sao suốt 30 giây; dashboard: thẻ "Mất liên lạc … (3/3 bản sao)", dải sự cố, ô 2/3 |
 | K15 | Chi nhánh sập vẫn bán (ghi hộ) | 6 | đạt trên 3 node một máy (27/11/2026, Edge headless qua DevTools): dừng `branch_api`, `branch_db` của B; POS qua cổng A "chờ" rồi ghi hộ sau 17 giây, 5 đơn ở bản sao A; tải lại POS vẫn mở (`@pos_page`); bật lại: RECOVERING 1,3 giây sau `start`, áp đủ 5, ONLINE ở giây 5,3; tồn mỗi mã giảm đúng 2, 5 dòng sổ cái; đặt lại PENDING (gửi lại lần hai): tồn, sổ cái không đổi; 3 dấu vân tay khớp. Biến thể REJECTED: tồn thật 2, ghi hộ 10 thì REJECTED, hiện trên POS và cột Ghi hộ "từ chối 1". Biến thể hai nơi cùng ghi (`make kill N=b S=nginx`, `make cut N=b`): sau `heal`, RECOVERING ở giây 4, lượt thừa REJECTED, ONLINE ở giây 8,4 |
+| K16 | Trụ sở đổi giá, thêm mặt hàng; chi nhánh tự cập nhật | 9 | chưa có |
+| K17 | Chi nhánh mất mạng lúc đổi giá, bán giá cũ, có mạng lại tự cập nhật | 9 | chưa có |
+| K18 | Điều chuyển hàng: gợi ý, xuất, đang đi đường, nhận | 10 | chưa có |
+| K19 | Huỷ hoặc quá hạn trước khi xuất: bước bù | 10 | chưa có |
+| K20 | Chi nhánh đích mất mạng lúc hàng đang đi đường | 10 | chưa có |
 
 K1–K5 chạy lại với cụm 3 broker (vòng 2, 19/11/2026): đều đạt. K4: outbox CN2 về 0 sau 5–9 giây, 3 bản sao khớp sau
 2–27 giây; K5: RTT 5 → 607 ms, bán tại chỗ 2,4–4,4 ms.

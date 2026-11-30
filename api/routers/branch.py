@@ -9,6 +9,7 @@ from common.config import BRANCH_ID, BRANCH_NAME, REPLICAS, STUCK_AFTER_S
 from common.db import pool
 from common.models import StockChange
 from services import branch
+from workers import catalog
 from workers.heartbeat import links
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -69,6 +70,8 @@ def status():
         "recovery": branch.recovery_status(),
         # Standby CSDL (vòng 7, PT-12): vai trò, sync/async, standby streaming; POS (P-11), dashboard (D-21) cảnh báo
         "db": branch.db_status(),
+        # Danh mục (vòng 9, PT-15): phiên bản đang dùng, consumer còn đọc được topic catalog không (P-12)
+        "catalog": catalog.status(branch.catalog_version()),
         "links": [
             {"name": l["name"], "ok": l["ok"], "rtt_ms": l["rtt_ms"],
              "seconds_since_ok": None if l["last_ok"] is None

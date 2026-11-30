@@ -17,11 +17,12 @@ def seed_branch() -> dict[int, int]:
 
 
 def event(movement_id: int, qty_after: int, *, branch_id: int = 2, product_id: int = 1,
-          move_type: str = "SALE", qty_delta: int = -1) -> dict:
-    """Một sự kiện đúng định dạng relay gửi lên Redpanda (docs/api.md mục 3)."""
+          move_type: str = "SALE", qty_delta: int = -1, unit_price: int | None = None,
+          node_time: str = "2026-11-19T08:00:00+00:00") -> dict:
+    """Một sự kiện đúng định dạng relay gửi lên Redpanda (docs/api.md mục 3); vòng 9 thêm unit_price (giá lúc bán)."""
     return {"branch_id": branch_id, "movement_id": movement_id, "product_id": product_id,
             "move_type": move_type, "qty_delta": qty_delta, "qty_after": qty_after,
-            "node_time": "2026-11-19T08:00:00+00:00"}
+            "node_time": node_time, "unit_price": unit_price}
 
 
 def raw_event(drop: str | None = None, **overrides) -> bytes:
@@ -136,11 +137,13 @@ def branch_qty(product_id: int) -> int:
         return conn.execute("SELECT qty_on_hand FROM inventory WHERE product_id = %s", (product_id,)).fetchone()["qty_on_hand"]
 
 
-def handoff_pull(node: str, items: list[tuple[int, str, int, int]], accepting: bool = False) -> dict:
-    """Phản hồi GET /api/handoff của bản sao `node` (docs/api.md mục 2); items = (handoff_id, request_id, product_id, qty)."""
+def handoff_pull(node: str, items: list[tuple], accepting: bool = False) -> dict:
+    """Phản hồi GET /api/handoff của bản sao `node` (docs/api.md mục 2); items = (handoff_id, request_id, product_id, qty)
+    hoặc thêm unit_price ở cuối (vòng 9: giá bản sao chốt lúc nhận; mặc định 1000)."""
     return {"node": node, "branch_id": 1, "accepting": accepting,
             "counts": {"pending": len(items), "applied": 0, "rejected": 0},
-            "pending": [{"handoff_id": h, "request_id": r, "product_id": p, "qty": q} for h, r, p, q in items],
+            "pending": [{"handoff_id": h, "request_id": r, "product_id": p, "qty": q,
+                         "unit_price": rest[0] if rest else 1000} for h, r, p, q, *rest in items],
             "stock": []}
 
 
@@ -176,3 +179,56 @@ def committed_moves(request_ids: list[str]) -> list[tuple]:
                WHERE request_id = ANY(%s) ORDER BY movement_id""",
             (request_ids,),
         ).fetchall()
+
+
+# ---------------------------------------------------------------------------
+# Danh mục và giá (vòng 9, PT-15)
+# ---------------------------------------------------------------------------
+def catalog_record(product_id: int, **fields) -> dict:
+    """Giá trị một thông điệp topic `catalog` (docs/api.md mục 3): trạng thái đầy đủ của mặt hàng."""
+    return {"product_id": product_id, "name": f"Mặt hàng {product_id}", "unit": "cái", "price": 10000,
+            "reorder_point": 5, "active": True} | fields
+
+
+def product_row(product_id: int) -> dict | None:
+    with pool.connection() as conn:
+        return conn.execute(
+            "SELECT product_id, name, unit, reorder_point, price, active, version FROM product WHERE product_id = %s",
+            (product_id,),
+        ).fetchone()
+
+
+def set_product(product_id: int, *, price: int | None = None, active: bool | None = None) -> None:
+    """Sửa thẳng danh mục của CSDL test (không qua topic): chỉ để dựng tình huống."""
+    with pool.connection() as conn:
+        conn.execute(
+            "UPDATE product SET price = coalesce(%s, price), active = coalesce(%s, active) WHERE product_id = %s",
+            (price, active, product_id),
+        )
+
+
+def movement_row(movement_id: int) -> dict:
+    """Một dòng sổ cái kèm payload outbox của nó."""
+    with pool.connection() as conn:
+        return conn.execute(
+            """SELECT m.movement_id, m.product_id, m.move_type, m.qty_delta, m.unit_price, o.payload
+               FROM stock_movement m JOIN outbox o ON o.event_id = m.movement_id WHERE m.movement_id = %s""",
+            (movement_id,),
+        ).fetchone()
+
+
+def movements_of(product_id: int) -> list[dict]:
+    with pool.connection() as conn:
+        return conn.execute(
+            "SELECT movement_id, move_type, qty_delta, qty_after, unit_price FROM stock_movement"
+            " WHERE product_id = %s ORDER BY movement_id",
+            (product_id,),
+        ).fetchall()
+
+
+def event_log_row(branch_id: int, movement_id: int) -> dict | None:
+    with pool.connection() as conn:
+        return conn.execute(
+            "SELECT product_id, move_type, qty_delta, unit_price FROM event_log WHERE branch_id = %s AND movement_id = %s",
+            (branch_id, movement_id),
+        ).fetchone()

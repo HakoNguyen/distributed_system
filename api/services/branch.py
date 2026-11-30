@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from common.config import BRANCH_ID, RECOVERY_STALE_S, RECOVERY_TIMEOUT_S
 from common.db import pool
-from common.models import HandoffItem
+from common.models import CatalogRecord, HandoffItem
 
 # Trạng thái phục hồi của chi nhánh (vòng 6, PT-14), trong bộ nhớ branch_api. Khởi động luôn ở RECOVERING: chưa nhận
 # bán cho tới khi luồng phục hồi (workers/recovery.py) đã kéo và áp xong ghi hộ ở mọi bản sao (docs/spec.md mục 4).
@@ -55,18 +55,19 @@ def seed_if_empty() -> None:
     print(f"[api cn{BRANCH_ID}] Đã tạo tồn kho ban đầu cho {len(products)} mã hàng")
 
 
-def record_movement(conn, product_id, move_type, qty_delta, qty_after, request_id):
+def record_movement(conn, product_id, move_type, qty_delta, qty_after, request_id, unit_price=None):
     """Ghi một dòng vào sổ cái stock_movement VÀ một dòng vào outbox.
 
     Hàm này luôn được gọi BÊN TRONG transaction của nghiệp vụ. Hoặc cả ba
     việc (sửa tồn, ghi sổ cái, ghi outbox) cùng thành công, hoặc không việc
     nào xảy ra. Đây là toàn bộ ý tưởng của outbox pattern.
+    unit_price: giá lúc bán (vòng 9, PT-15), chỉ SALE có; đi theo sự kiện để trung tâm tính doanh thu.
     """
     m = conn.execute(
-        """INSERT INTO stock_movement (product_id, move_type, qty_delta, qty_after, request_id)
-           VALUES (%s, %s, %s, %s, %s)
+        """INSERT INTO stock_movement (product_id, move_type, qty_delta, qty_after, request_id, unit_price)
+           VALUES (%s, %s, %s, %s, %s, %s)
            RETURNING movement_id, created_at""",
-        (product_id, move_type, qty_delta, qty_after, request_id),
+        (product_id, move_type, qty_delta, qty_after, request_id, unit_price),
     ).fetchone()
 
     event = {
@@ -77,6 +78,7 @@ def record_movement(conn, product_id, move_type, qty_delta, qty_after, request_i
         "qty_delta": qty_delta,
         "qty_after": qty_after,
         "node_time": m["created_at"].isoformat(),  # giờ theo đồng hồ chi nhánh
+        "unit_price": unit_price,
     }
     conn.execute(
         "INSERT INTO outbox (event_id, payload) VALUES (%s, %s)",
@@ -89,9 +91,11 @@ def record_movement(conn, product_id, move_type, qty_delta, qty_after, request_i
 # 2. Bán và nhập hàng
 # ---------------------------------------------------------------------------
 def change_stock(product_id: int, delta: int, move_type: str,
-                 expected_version: int | None, request_id: str | None) -> dict:
+                 expected_version: int | None, request_id: str | None, unit_price: int | None = None) -> dict:
+    """unit_price: chỉ ghi hộ áp lại truyền vào (giá bản sao đã chốt, vòng 9); bán tại quầy để None thì lấy giá trong
+    danh mục của chính chi nhánh, trong cùng transaction (PT-01, PT-15)."""
     try:
-        return _change_stock(product_id, delta, move_type, expected_version, request_id)
+        return _change_stock(product_id, delta, move_type, expected_version, request_id, unit_price)
     except UniqueViolation:
         # Hai yêu cầu cùng request_id tới gần như cùng lúc: yêu cầu sau
         # đụng ràng buộc UNIQUE. Trả kết quả của yêu cầu trước.
@@ -101,20 +105,35 @@ def change_stock(product_id: int, delta: int, move_type: str,
 
 def _replayed_result(conn, request_id):
     m = conn.execute(
-        "SELECT movement_id, product_id, qty_after FROM stock_movement WHERE request_id = %s",
+        "SELECT movement_id, product_id, qty_delta, qty_after, unit_price FROM stock_movement WHERE request_id = %s",
         (request_id,),
     ).fetchone()
     return {"movement_id": m["movement_id"], "product_id": m["product_id"],
-            "qty_on_hand": m["qty_after"], "replayed": True}
+            "qty_on_hand": m["qty_after"], **_priced(m["unit_price"], -m["qty_delta"]), "replayed": True}
 
 
-def _change_stock(product_id, delta, move_type, expected_version, request_id):
+def _priced(unit_price: int | None, qty: int) -> dict:
+    """Phần giá của phản hồi bán: giá lúc bán và thành tiền (số nguyên, đồng). Nhập hàng không có giá."""
+    return {} if unit_price is None else {"unit_price": unit_price, "amount": unit_price * qty}
+
+
+def _change_stock(product_id, delta, move_type, expected_version, request_id, unit_price=None):
     with pool.connection() as conn, conn.transaction():
         # (a) Yêu cầu này đã xử lý rồi? Thì trả lại kết quả cũ.
         if request_id and conn.execute(
             "SELECT 1 FROM stock_movement WHERE request_id = %s", (request_id,)
         ).fetchone():
             return _replayed_result(conn, request_id)
+
+        # (a2) Bán tại quầy: giá và trạng thái bán lấy từ danh mục của CHÍNH chi nhánh (vòng 9, PT-15); không có mã thì
+        #      để (c) trả 404 như cũ. Ghi hộ áp lại đã có giá do bản sao chốt và không kiểm ngừng bán (khách đã cầm hàng).
+        if move_type == "SALE" and unit_price is None:
+            prod = conn.execute("SELECT price, active FROM product WHERE product_id = %s", (product_id,)).fetchone()
+            if prod and not prod["active"]:
+                raise HTTPException(409, {"error": "product_discontinued"})
+            unit_price = prod["price"] if prod else 0
+        if move_type != "SALE":
+            unit_price = None
 
         # (b) Sửa tồn bằng MỘT câu UPDATE có điều kiện.
         #     Postgres khoá dòng trong lúc sửa, nên hai quầy cùng bán một mã
@@ -147,16 +166,17 @@ def _change_stock(product_id, delta, move_type, expected_version, request_id):
 
         # (d) Ghi sổ cái + outbox trong CÙNG transaction.
         movement_id = record_movement(conn, product_id, move_type, delta,
-                                      row["qty_on_hand"], request_id)
+                                      row["qty_on_hand"], request_id, unit_price)
 
     return {"movement_id": movement_id, "product_id": product_id,
-            "qty_on_hand": row["qty_on_hand"], "version": row["version"]}
+            "qty_on_hand": row["qty_on_hand"], "version": row["version"], **_priced(unit_price, -delta)}
 
 
 def random_sales(count: int) -> dict:
     """Bán nhanh `count` đơn ngẫu nhiên, mỗi đơn 1–3 đơn vị. Dùng khi demo."""
     with pool.connection() as conn:
-        pids = [r["product_id"] for r in conn.execute("SELECT product_id FROM inventory").fetchall()]
+        pids = [r["product_id"] for r in conn.execute(
+            "SELECT product_id FROM inventory JOIN product USING (product_id) WHERE active").fetchall()]
     done, skipped = 0, 0
     for _ in range(count):
         try:
@@ -173,7 +193,7 @@ def random_sales(count: int) -> dict:
 def list_inventory() -> list[dict]:
     with pool.connection() as conn:
         return conn.execute(
-            """SELECT i.product_id, p.name, p.unit, p.reorder_point,
+            """SELECT i.product_id, p.name, p.unit, p.reorder_point, p.price, p.active,
                       i.qty_on_hand, i.version, i.updated_at
                FROM inventory i JOIN product p USING (product_id)
                ORDER BY i.product_id"""
@@ -307,7 +327,7 @@ def collect_handoffs(pulls: dict[str, dict | None]) -> list[dict]:
     for name, p in pulls.items():
         for h in sorted(p["pending"] if p else [], key=lambda h: h["handoff_id"]):
             item = items.setdefault(h["request_id"], {"request_id": h["request_id"], "product_id": h["product_id"],
-                                                      "qty": h["qty"], "holders": []})
+                                                      "qty": h["qty"], "unit_price": h["unit_price"], "holders": []})
             item["holders"].append((name, h["handoff_id"]))
     return list(items.values())
 
@@ -319,7 +339,7 @@ def _apply_one(item: dict) -> dict:
         return {"status": "REJECTED", "movement_id": None, "reason": old["reason"], "new": False}
     try:
         # Đúng đường bán hàng: một transaction (PT-02); request_id đã có thì trả kết quả cũ, không trừ lần hai (PT-08)
-        r = change_stock(item["product_id"], -item["qty"], "SALE", None, item["request_id"])
+        r = change_stock(item["product_id"], -item["qty"], "SALE", None, item["request_id"], item["unit_price"])
         return {"status": "APPLIED", "movement_id": r["movement_id"], "reason": None, "new": not r.get("replayed")}
     except HTTPException as e:  # 422 insufficient_stock, 404 product_not_found: tồn, sổ cái không đổi
         reason = e.detail["error"]
@@ -430,3 +450,36 @@ def recovery_status() -> dict:
         ).fetchall()
     keys = ("state", "since", "pending", "applied", "rejected", "incomplete", "unreachable", "last_run_at", "last_error")
     return {**{k: recovery[k] for k in keys}, "rejected_items": rejected}
+
+
+# ---------------------------------------------------------------------------
+# 6. Danh mục (vòng 9, PT-15): workers/catalog.py đọc topic `catalog` rồi gọi apply_catalog với version = offset + 1.
+# ---------------------------------------------------------------------------
+def apply_catalog(record: dict, version: int) -> str:
+    """Áp một bản ghi danh mục, MỘT transaction. Chỉ ghi đè khi phiên bản lớn hơn (áp lại, lệch thứ tự không đổi gì).
+    Mặt hàng mới có dòng tồn 0 và biến động INIT qua outbox (PT-02), để trung tâm có ô (chi nhánh, mã mới).
+    Bản ghi sai dạng: ném ValidationError (là ValueError), không ghi gì. Trả 'applied' hoặc 'stale'."""
+    rec = CatalogRecord.model_validate(record)
+    with pool.connection() as conn, conn.transaction():
+        n = conn.execute(
+            """INSERT INTO product (product_id, name, unit, reorder_point, price, active, version)
+               VALUES (%(product_id)s, %(name)s, %(unit)s, %(reorder_point)s, %(price)s, %(active)s, %(v)s)
+               ON CONFLICT (product_id) DO UPDATE
+               SET name = EXCLUDED.name, unit = EXCLUDED.unit, reorder_point = EXCLUDED.reorder_point,
+                   price = EXCLUDED.price, active = EXCLUDED.active, version = EXCLUDED.version
+               WHERE product.version < EXCLUDED.version""",
+            {**rec.model_dump(), "v": version},
+        ).rowcount
+        if n and conn.execute(
+            "INSERT INTO inventory (product_id, branch_id, qty_on_hand) VALUES (%s, %s, 0) ON CONFLICT DO NOTHING",
+            (rec.product_id, BRANCH_ID),
+        ).rowcount:
+            record_movement(conn, rec.product_id, "INIT", 0, 0, None)
+    return "applied" if n else "stale"
+
+
+def catalog_version() -> int:
+    """Phiên bản danh mục chi nhánh đang dùng = max(product.version), 0 = danh mục nền. Cũng là offset bắt đầu đọc topic
+    (tiến độ nằm trong CSDL, không dùng offset của consumer group): mất dữ liệu thì về 0, tự đọc lại từ đầu."""
+    with pool.connection() as conn:
+        return conn.execute("SELECT coalesce(max(version), 0) AS v FROM product").fetchone()["v"]

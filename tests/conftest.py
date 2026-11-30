@@ -45,15 +45,20 @@ def database():
     pool.close()
 
 
+# Dòng INSERT của danh mục nền (phiên bản 0): vòng 9 có test sửa `product` (đổi giá, thêm mã), nên mỗi test nạp lại
+PRODUCT_SEED = (REPO / "db" / "product.sql").read_text(encoding="utf-8").split("INSERT INTO product", 1)[1]
+
+
 @pytest.fixture
 def db(database):
-    """Mỗi test bắt đầu với CSDL trống, chỉ còn danh mục sản phẩm và các bảng một dòng
+    """Mỗi test bắt đầu với CSDL trống, chỉ còn danh mục nền (db/product.sql, phiên bản 0) và các bảng một dòng
     (bộ đếm của sink, trạng thái relay); chi nhánh ở ONLINE."""
     with pool.connection() as conn:
         tables = [r["tablename"] for r in conn.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'product'"
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
         ).fetchall()]
         conn.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE")
+        conn.execute("INSERT INTO product" + PRODUCT_SEED)
         conn.execute("INSERT INTO sink_stats (id) VALUES (1)")
         conn.execute("INSERT INTO relay_status (id) VALUES (1)")
     # Chi nhánh trong test: ONLINE, luồng phục hồi vừa chạy (vòng 6), nên test gọi /api/sale như trước

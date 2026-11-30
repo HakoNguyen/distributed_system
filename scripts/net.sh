@@ -129,7 +129,7 @@ check() {
   grep -q 'IP_B\|IP_C' "$t" && bad "$t còn dùng IP_B/IP_C"
   # 5a. Vòng 5: phân giải tên động (nginx khởi động được khi node khác chưa chạy), CORS để trang chuyển cổng vào,
   #     danh sách cổng vào cho trình duyệt
-  for p in 'resolver 127.0.0.11' 'Access-Control-Allow-Origin' '/lb/gateways.json' '${GATEWAYS}'; do
+  for p in 'resolver 127.0.0.11' 'Access-Control-Allow-Origin' '/lb/gateways.json' '${GATEWAYS}' 'GET, POST, PUT, OPTIONS'; do
     grep -v '^ *#' "$t" | grep -qF -- "$p" || bad "$t thiếu '$p' (vòng 5)"
   done
   grep -v '^ *#' "$t" | grep -oE 'server \$\{[A-Z_]+\}[^;]*;' | grep -vq ' resolve' &&
@@ -203,6 +203,10 @@ prod() {
   for s in relay sink; do
     echo "$cfg" | grep -q "^$s  *- .*/tmp/alive" || bad "$1: healthcheck $s phải kiểm /tmp/alive (vòng lặp còn chạy)"
   done
+  # Vòng 9 (PT-15): consumer danh mục chạy trong branch_api và replica_api, cần địa chỉ cụm broker
+  for s in branch_api replica_api; do
+    echo "$cfg" | grep -q "^$s  *KAFKA_BROKERS: ..*" || bad "$1: $s thiếu KAFKA_BROKERS (consumer danh mục, vòng 9)"
+  done
   echo "$cfg" | grep -q '^redpanda  *mem_limit: "1073741824"$' || ! echo "$cfg" | grep -q '^redpanda ' ||
     bad "$1: redpanda mem_limit phải là 1g (--memory=512M cộng phần ngoài Seastar)"
   echo "$cfg" | grep '^[a-z_-]*  *image: postgres' | grep -vq 'postgres:16.16-alpine$' && bad "$1: image Postgres phải ghim postgres:16.16-alpine"
@@ -220,6 +224,12 @@ secrets() {
     grep -q "^$v=." "$EXAMPLE" 2>/dev/null || bad "$EXAMPLE: thiếu $v (giá trị giả)"
   done
   for f in db/replication.sh db/pg-start.sh scripts/db.sh scripts/k10.sh scripts/chaos-check.sh; do [ -f "$f" ] || bad "thiếu $f"; done
+  # Vòng 9 (PT-15): topic-init tạo topic catalog: MỘT phân hoạch (phiên bản = offset + 1 xếp một hàng), compacted
+  grep -v '^ *#' "$c" | grep -q 'rpk topic create catalog -p 1 ' || bad "$c: topic-init phải tạo topic catalog với -p 1 (vòng 9)"
+  grep -v '^ *#' "$c" | grep 'rpk topic create catalog ' | grep -q 'cleanup.policy=compact' ||
+    bad "$c: topic catalog phải có -c cleanup.policy=compact (vòng 9)"
+  grep -v '^ *#' "$c" | grep 'rpk topic create catalog ' | grep -q 'write.caching=false' ||
+    bad "$c: topic catalog phải có -c write.caching=false (vòng 9)"
   for t in promote rejoin sync-mode backup db-status chaos-check; do
     grep -q "^\.PHONY:.* $t\( \|\$\)" Makefile || bad "Makefile: thiếu lệnh $t"
   done

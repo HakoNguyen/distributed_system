@@ -2,11 +2,14 @@
 
 SQL khởi tạo PostgreSQL 16. Mục cần đọc: `docs/db.md`.
 
-- `product.sql`: danh mục sản phẩm, nạp vào CẢ hai loại CSDL (mount thành `01-product.sql`).
-- `branch.sql`: `inventory`, `stock_movement`, `outbox`, `relay_status`, `handoff_rejected` (vòng 6) (mount vào
-  `branch_db` thành `02-schema.sql`).
-- `replica.sql`: `node_status` (cột `recovering`, vòng 6), `inventory_snapshot`, `event_log`, `sink_stats`, `sync_peer`,
-  `peer_view` (vòng 5), `handoff` (vòng 6)
+- `product.sql`: danh mục NỀN (phiên bản 0, có `price`, `active`, `version`, vòng 9), nạp vào CẢ hai loại CSDL (mount
+  thành `01-product.sql`). Thay đổi sau đó chỉ đi qua topic `catalog` (`docs/db.md` mục 1). Test nạp lại phần `INSERT`
+  của file này mỗi test (`tests/conftest.py`).
+- `branch.sql`: `inventory`, `stock_movement` (`unit_price`, có khi và chỉ khi SALE, vòng 9), `outbox`, `relay_status`,
+  `handoff_rejected` (vòng 6) (mount vào `branch_db` thành `02-schema.sql`).
+- `replica.sql`: `node_status` (cột `recovering`, vòng 6; `catalog_version`, vòng 9), `inventory_snapshot` (vòng 9: không
+  có khoá ngoại tới `product`), `event_log` (`unit_price`, vòng 9), `sink_stats`, `sync_peer`, `peer_view` (vòng 5),
+  `handoff` (vòng 6; `unit_price`, vòng 9), `dead_letter` (vòng 8)
   (mount vào `replica_db`).
 - Vòng 7: `replication.sh` (mount vào `branch_db` thành `03-replication.sh`: role `replicator`, dòng `pg_hba`
   replication), `pg-start.sh` (lệnh khởi động của `branch_db` và `branch_db_standby`: thoát nếu có `minigo.fenced`,

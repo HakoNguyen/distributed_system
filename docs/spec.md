@@ -8,6 +8,13 @@ Một chuỗi cửa hàng tiện lợi có nhiều chi nhánh ở nhiều thành
 - Trụ sở xem được tồn kho toàn chuỗi, trễ vài giây là chấp nhận được.
 - Trụ sở chỉ cần nhớ **một địa chỉ**; một máy trung tâm hỏng thì dashboard vẫn mở được.
 - Mất mạng rồi có mạng lại thì số liệu tự khớp, không cần ai làm tay.
+- Trụ sở quản lý danh mục và giá tập trung; chi nhánh tự cập nhật, mất mạng vẫn bán bằng danh mục đang có; trụ sở xem
+  doanh thu theo chi nhánh trong ngày (vòng 9).
+
+**Phạm vi.** MiniGo mô phỏng phần tồn kho và bán hàng của POS: danh mục (mã, tên, đơn vị, ngưỡng đặt hàng, giá số
+nguyên đồng, bán/ngừng bán), lượt bán ghi giá lúc bán, tổng tiền phiếu, doanh thu theo chi nhánh trong ngày. **Ngoài
+phạm vi:** thanh toán, hoá đơn, thuế, khuyến mãi theo điều kiện, nhiều quầy một chi nhánh, phân quyền, điều chuyển hàng
+giữa chi nhánh (vòng 10).
 
 ## 2. Tính chất cần chứng minh
 
@@ -29,6 +36,7 @@ Một chuỗi cửa hàng tiện lợi có nhiều chi nhánh ở nhiều thành
 | Nhân bản CSDL chi nhánh, chuyển primary (replication, failover, fencing) | Mỗi node một standby (streaming replication của Postgres). Mất primary: `make promote` fence primary cũ rồi nâng standby; chi nhánh tự nối sang qua chuỗi nhiều host. Đồng bộ (`synchronous_commit=on`): không mất lượt bán đã báo thành công (PT-12); mặc định bất đồng bộ (PACELC: chọn độ trễ thấp và quầy không treo, RPO > 0) | K10a, K10b, K10c |
 | Quan sát được đường đi của dữ liệu | Sơ đồ topology sống; truy vết một sự kiện qua chi nhánh, broker (timestamp Kafka), từng bản sao | K12, K1–K9 trên giao diện |
 | Thông điệp hỏng không làm dừng đồng bộ (dead letter) | Sink ghi thông điệp hỏng vào `dead_letter` rồi commit qua; lỗi CSDL tạm thời thì đọc lại đúng offset đó (PT-06, vòng 8) | `docs/demo.md` mục "Thông điệp hỏng" |
+| Dữ liệu chủ phát từ trung tâm, một nguồn ghi (danh mục, giá) | Trụ sở sửa danh mục qua bất kỳ bản sao nào, bản sao chỉ đưa bản ghi lên topic compacted `catalog`; mọi chi nhánh, bản sao tự áp theo phiên bản = offset + 1 (lũy đẳng, chịu lệch thứ tự); lượt bán ghi giá lúc bán; chi nhánh mất mạng bán bằng danh mục đang có rồi tự cập nhật (PT-15, vòng 9) | K16, K17 |
 | Có HA không, trả lời bằng số | `scripts/chaos-check.sh` gây lỗi từng tầng, đo phát hiện, gián đoạn, phục hồi, lượt mất (vòng 8) | `docs/tests.md` mục 4 |
 
 ## 3. Kiến trúc
@@ -104,6 +112,27 @@ một máy chết, và ta có thứ để so xem dữ liệu giữa các máy c�
    `GET /api/snapshot` thẳng từ mọi chi nhánh còn heartbeat (địa chỉ `branch_url` chi nhánh tự báo trong heartbeat).
    Chỉ đọc qua API, không ghi về (PT-07) (K7b, K9).
 
+**Danh mục và giá: kênh thứ tư, ngược chiều** (vòng 9, PT-15, K16, K17):
+
+```
+ Dashboard ─PUT /api/catalog/{id}─▶ một bản sao bất kỳ ─produce (acks=all)─▶ topic catalog (1 phân hoạch, compacted)
+                                                                             ├▶ catalog_loop trong MỌI branch_api
+                                                                             └▶ catalog_loop trong MỌI replica_api
+```
+
+Trụ sở không có CSDL riêng: nguồn ghi duy nhất của danh mục là topic `catalog`. Bản sao nhận lệnh sửa chỉ đưa trạng
+thái đầy đủ của mặt hàng lên topic rồi trả phiên bản, không ghi CSDL của mình; consumer của chính nó áp như mọi node.
+Phiên bản = offset + 1 do leader Raft cấp: một phân hoạch nên mọi thay đổi xếp một hàng, phiên bản danh mục của một node
+là một số (`max(product.version)`), so được giữa các node; hai bản sao cùng nhận thao tác sửa thì bản ghi vào log sau
+thắng. Mỗi node áp chỉ khi phiên bản lớn hơn (`apply_catalog`), nên đọc lại hay nhận lệch thứ tự không đổi kết quả.
+Tiến độ đọc nằm trong CSDL của node (`assign` từ offset `max(product.version)`, không commit offset của consumer
+group): chi nhánh mới hoặc mất dữ liệu có danh mục nền `db/product.sql` (phiên bản 0) và tự đọc lại topic từ đầu.
+Chi nhánh áp mặt hàng mới thì tạo dòng tồn 0 kèm biến động INIT qua outbox, nên trung tâm có ô của mã mới qua đúng đường
+sự kiện. Lượt bán mặt hàng mới có thể tới bản sao trước bản ghi danh mục của nó (hai topic không có thứ tự chung): bảng
+tổng hợp không có khoá ngoại tới `product`, ô vẫn được áp, tên hiện tạm "Mã 21 (chưa có trong danh mục)". Chi nhánh
+nghe topic bằng luồng nền, không nằm trên đường bán hàng (PT-01): mất mạng thì bán bằng danh mục đang có, có mạng lại
+thì tự cập nhật (K17). Sửa danh mục cần đa số broker (chọn nhất quán cho việc ghi danh mục); bán hàng thì không.
+
 Luật merge "`movement_id` lớn hơn thắng" áp cho **từng ô** (chi nhánh, mã hàng) là CRDT dạng trạng thái
 (LWW-register với phiên bản do chính chi nhánh cấp): giao hoán, kết hợp, lũy đẳng, nên thứ tự nhận, nhận trùng, đến
 từ kênh nào đều hội tụ. So theo từng ô chứ không theo từng chi nhánh, vì sự kiện của một chi nhánh nằm rải trên nhiều
@@ -149,8 +178,9 @@ alias trên mọi network, nên trên `minigo-wan` tên service trỏ về cả 
 ## 4. Một lượt bán đi qua những đâu
 
 1. Thu ngân bấm **Bán 1** ở POS máy B.
-2. `branch_api` mở **một transaction** trên CSDL của CN2: trừ tồn, ghi sổ cái `stock_movement`, ghi `outbox`.
-   Commit. Xong trong vài mili giây, chưa có gì đi qua mạng.
+2. `branch_api` mở **một transaction** trên CSDL của CN2: đọc giá và trạng thái bán trong danh mục của chính chi
+   nhánh (ngừng bán thì 409 `product_discontinued`), trừ tồn, ghi sổ cái `stock_movement` kèm **giá lúc bán**
+   (`unit_price`), ghi `outbox`. Commit. Xong trong vài mili giây, chưa có gì đi qua mạng.
 3. `relay` ở máy B đọc outbox, gửi sự kiện tới broker đang làm leader của phân hoạch (có thể ở máy khác, qua mạng
    overlay), chờ cụm xác nhận đa số broker đã ghi đĩa rồi mới đánh dấu đã gửi, và ghi kết quả vào `relay_status`.
 4. `sink A` và `sink B` **mỗi cái đọc riêng** toàn bộ luồng sự kiện (hai consumer group khác nhau), mỗi cái cập nhật
@@ -262,10 +292,35 @@ Bảng "có HA không, ở tầng nào, phát hiện và phục hồi sau bao l�
   Redpanda, nhưng **số tồn** vẫn được dựng lại: gossip lấy từ bản sao đã đọc kịp, đối soát lấy từ chi nhánh. Phần
   không dựng lại được là **nhật ký** (`event_log`) của các sự kiện đó.
 - **Sự kiện thật bị CSDL bản sao từ chối thì ô đó lệch** (vòng 8, `apply_error`). Sink ghi thông điệp vào `dead_letter`
-  rồi commit qua để không kẹt mãi; nếu đó là một sự kiện thật (ví dụ mã hàng có ở chi nhánh mà danh mục `product` của
-  bản sao chưa có) thì ô đó ở bản sao không đổi theo, dấu vân tay lệch chi nhánh. Đối soát và gossip cũng không vá được
-  vì cùng ghi vào `inventory_snapshot` có khoá ngoại tới `product`, cùng bị từ chối. Thấy được qua D-22 và bảng
-  `dead_letter`; sửa bằng tay (bổ sung danh mục, rồi `rpk group seek` để đọc lại). Không có lệnh phát lại.
+  rồi commit qua để không kẹt mãi; nếu đó là một sự kiện thật thì ô đó ở bản sao không đổi theo, dấu vân tay lệch chi
+  nhánh. Từ vòng 9, trường hợp hay gặp nhất (mã hàng chưa có trong danh mục của bản sao vì lượt bán tới trước bản ghi
+  danh mục) không còn xảy ra: `inventory_snapshot` không có khoá ngoại tới `product`, nên sink, gossip, đối soát đều áp
+  được. Còn lại là các giá trị CSDL không nhận (ví dụ số vượt kiểu cột), chỉ có khi thông điệp bị sửa tay; thấy qua D-22
+  và bảng `dead_letter`, sửa bằng tay rồi `rpk group seek` để đọc lại. Không có lệnh phát lại.
+- **Danh mục: sửa cần đa số broker** (vòng 9). `PUT /api/catalog/{id}` chờ broker xác nhận tối đa 8 giây; mất đa số thì
+  503 `catalog_unavailable`, danh mục không đổi, quầy vẫn bán theo danh mục cũ. Nginx coi `PUT` là lũy đẳng nên tự thử
+  bản sao kế tiếp khi gặp 503 (tối đa 3 lần): lần sửa lỗi có thể chờ tới ~24 giây; lần thử sau ghi trùng cùng nội dung
+  thì vô hại.
+- **Danh mục: hai người sửa cùng một mặt hàng thì bản ghi vào log sau thắng** (LWW theo mặt hàng, vòng 9). Mỗi lần sửa
+  gửi trạng thái đầy đủ dựa trên bảng đang hiện; không có compare-and-set, nên có thể ghi đè thay đổi của người kia (ví
+  dụ người A đổi giá, người B cùng lúc đổi tên từ bản cũ: giá của A mất). Muốn chặn cần một nơi duy nhất kiểm phiên bản
+  kỳ vọng (một bên ghi, hoặc giao dịch trên broker), ngoài phạm vi demo.
+- **Danh mục: mất dữ liệu đa số broker thì phải dựng lại cả hệ** (vòng 9). Phiên bản là offset; topic tạo lại thì offset
+  đánh từ 0, bản ghi mới có phiên bản nhỏ hơn số mọi node đã áp và bị bỏ qua (consumer gặp offset ngoài khoảng thì đọc
+  lại từ đầu, nhưng không áp được). Cách xử lý: `make local-reset` (hoặc `make reset` mọi máy). Khác với topic
+  `inventory.movement`, nơi số tồn dựng lại được từ chi nhánh.
+- **Danh mục: compaction không thấy ngay trong lúc demo**. Redpanda chỉ gọn các segment đã đóng, nên vài chục bản ghi
+  của một buổi demo vẫn nằm nguyên; kết quả không đổi vì áp lại là lũy đẳng. Phiên bản chi nhánh hiện trên dashboard theo
+  heartbeat (5 giây một lần), nên vừa đổi danh mục thì vài giây đầu cột "Danh mục" có thể ghi "cũ"; cảnh báo D-23 chờ
+  30 giây.
+- **Giá ở quầy là giá lúc làm mới gần nhất** (vòng 9). POS làm mới mỗi 1,5 giây; lúc thanh toán chi nhánh dùng giá trong
+  CSDL của nó trong cùng transaction. Giá đổi đúng giữa hai lần thì phiếu ghi giá mới, phản hồi mang `unit_price` thật
+  và tổng tiền trong thông báo theo giá đó.
+- **Doanh thu tính theo dữ liệu bản sao đã nhận** (vòng 9). Doanh thu lấy từ `event_log` của bản sao đang trả lời; ô vá
+  bằng gossip hay đối soát không có dòng nhật ký, nên bản sao đã lỡ sự kiện (K8) có doanh thu thấp hơn các bản sao
+  khác mãi mãi, như `processed`; lượt bán chưa gửi lên được (chi nhánh mất mạng, K17) chỉ vào doanh thu khi có mạng
+  lại. Dashboard ghi "theo dữ liệu bản sao X đã nhận". Ngày tính theo giờ chi nhánh (`node_time`) ở múi giờ
+  `Asia/Ho_Chi_Minh`; đồng hồ chi nhánh lệch qua nửa đêm thì lượt đó rơi vào ngày khác (chỉ ảnh hưởng gom nhóm).
 - **Ô vá qua gossip hoặc đối soát không có dòng `event_log`**: ta chỉ biết số tồn mới nhất của ô, không biết các lượt
   bán ở giữa. Hệ quả: danh sách "Sự kiện vừa nhận" thiếu các lượt đó cho tới khi sink nhận được (nếu còn trên
   Redpanda); `processed` của bản sao đã lỡ sự kiện thấp hơn bản sao khác **mãi mãi** (K8), dù dấu vân tay khớp.
@@ -380,6 +435,7 @@ dòng ở đây trước khi code.
 | PT-12 | Ở chế độ đồng bộ (`make sync-mode MODE=sync`: `synchronous_standby_names='*'`, `synchronous_commit=on`), lượt bán chỉ báo thành công khi standby đã nhận và ghi xuống đĩa WAL của nó; mất primary rồi promote standby thì không mất lượt bán nào đã báo thành công. Mặc định là bất đồng bộ (giữ PT-01: standby chết quầy vẫn bán), khi đó RPO > 0 (mục 6) | cấu hình Postgres (`scripts/db.sh sync-mode`); chứng minh bằng `scripts/k10.sh verify` (K10a); lượt bán lỗi giữa chừng trả 503 `db_unavailable` và POS giữ `request_id` (PT-08) |
 | PT-13 | Một chi nhánh chỉ bị coi là OFFLINE khi đa số bản sao, tính trên **tổng số bản sao cấu hình** (2/3), cùng thấy OFFLINE; góc nhìn thiếu hoặc cũ quá 15 giây không tính là OFFLINE. Một bản sao mất liên lạc riêng lẻ chỉ đổi góc nhìn của chính nó | `branch_state`, `majority_state`, `query_nodes` (`api/services/replica.py`); góc nhìn bản sao khác kéo qua `GET /api/views` (`view_loop` trong `api/workers/gossip.py`), lưu ở `peer_view` |
 | PT-14 | Mỗi lượt ghi hộ được áp vào chi nhánh **đúng một lần**, theo thứ tự ghi hộ (thứ tự bản sao trong `REPLICA_URLS`, rồi `handoff_id`), **trước khi** chi nhánh nhận lượt bán mới; lượt không áp được thì REJECTED và hiện ra (POS, dashboard), không mất lặng lẽ. Ngoại lệ duy nhất: hết 60 giây (`RECOVERY_TIMEOUT_S`) mà vẫn có bản sao không gọi được thì chi nhánh lên ONLINE kèm cảnh báo `incomplete`; ghi hộ còn ở bản sao đó được áp muộn khi gọi lại được, theo cùng luật (mục 6) | `require_online`, `next_recovery_state`, `collect_handoffs`, `apply_handoffs`, `recovery_once` (`api/services/branch.py`), gọi từ `api/workers/recovery.py`; `store_handoff`, `record_handoff_ack` (`api/services/replica.py`) |
+| PT-15 | Danh mục và giá chỉ có **một nguồn ghi**: topic compacted `catalog` (một phân hoạch, khoá = mã hàng). Phiên bản của một bản ghi = offset + 1, do leader Raft của phân hoạch cấp, không dùng đồng hồ; hai bản sao cùng nhận thao tác sửa thì bản ghi vào log sau thắng (LWW theo từng mặt hàng). Mỗi node (chi nhánh, bản sao) áp theo phiên bản tăng dần: chỉ ghi đè khi phiên bản **lớn hơn**, nên áp lại hay nhận lệch thứ tự không đổi kết quả. Lượt bán, kể cả ghi hộ, ghi **giá tại thời điểm bán** (`stock_movement.unit_price`, trường sự kiện `unit_price`, `handoff.unit_price` do bản sao chốt lúc nhận); đổi giá sau không sửa phiếu đã có | `apply_catalog` (`api/services/branch.py`, `api/services/replica.py`), gọi từ `api/workers/catalog.py`; `publish_catalog` (`api/services/replica.py`); `_change_stock`, `store_handoff` |
 
 ## 9. Kiến trúc mục tiêu production (trên giấy)
 
@@ -420,4 +476,4 @@ tầng không có trên một máy (vòng 7, `docs/plan.md`).
 | Hàng đợi ở máy POS | POS ghi hộ qua trung tâm khi server cửa hàng chết (vòng 6) | POS tự giữ hàng đợi cục bộ, gửi lại bằng `request_id` khi server cửa hàng sống lại | Cần ứng dụng POS có lưu trữ, không chỉ trang web |
 | Triển khai hàng loạt, đồng hồ | Chép `.env` bằng tay; đồng hồ chỉ để hiển thị | Ansible / GitOps cho hàng trăm cửa hàng; NTP bắt buộc (đồng hồ vẫn không dùng để so thứ tự, PT-05) | Không cần cho 3 máy |
 | Giám sát | Dashboard tự tính cảnh báo ở trình duyệt (vòng 6b) | Prometheus, Grafana, exporter của Postgres, Redpanda; cảnh báo phía server, gửi tới người trực | Cắt khỏi vòng 7 để tập trung vào standby |
-| Phạm vi nghiệp vụ | Chỉ phần tồn kho của POS | Giá, thanh toán, hoá đơn, nhiều quầy, phân quyền | Ngoài phạm vi môn học |
+| Phạm vi nghiệp vụ | Tồn kho; danh mục và giá do trụ sở quản lý qua topic `catalog`, giá lúc bán, doanh thu theo chi nhánh trong ngày (vòng 9) | Thanh toán, hoá đơn, thuế, khuyến mãi theo điều kiện, nhiều quầy, phân quyền; danh mục có compare-and-set (một bên ghi kiểm phiên bản kỳ vọng) | Ngoài phạm vi môn học |

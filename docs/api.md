@@ -7,6 +7,7 @@ Các kênh giao tiếp:
 | HTTP qua nginx | Trình duyệt → nginx của một node bất kỳ (cổng vào, vòng 5) → bản sao, chi nhánh | Đồng bộ, yêu cầu–phản hồi; cổng không trả lời thì trang tự gọi cổng kế tiếp (`GATEWAYS`) |
 | Heartbeat HTTP | `branch_api` → `/api/heartbeat` của MỌI bản sao, mỗi 5 giây | Đồng bộ, không qua broker |
 | Sự kiện Redpanda | `relay` → topic `inventory.movement` → mỗi `sink` | Bất đồng bộ, bền, at-least-once |
+| Danh mục Redpanda | `replica_api` (nhận `PUT /api/catalog/{product_id}` từ dashboard) → topic compacted `catalog` → luồng `catalog_loop` trong MỌI `branch_api` và `replica_api` (vòng 9, PT-15) | Bất đồng bộ, bền; áp lũy đẳng theo phiên bản = offset + 1 |
 | Gossip HTTP | `replica_api` → `/api/digest`, `/api/snapshot` của các bản sao khác, mỗi 10 giây | Đồng bộ, chỉ kéo; timeout 2 giây |
 | Đối soát HTTP | `replica_api` → `/api/snapshot` của chi nhánh còn sống, chỉ khi mất broker quá 15 giây | Đồng bộ, chỉ đọc (PT-07); timeout 2 giây |
 | Góc nhìn HTTP | `replica_api` → `/api/views` của các bản sao khác, mỗi 5 giây (vòng 5, PT-13) | Đồng bộ, chỉ kéo; timeout 2 giây |
@@ -22,7 +23,7 @@ Tài liệu tự sinh: `http://localhost:8001/docs` (chi nhánh), `http://localh
 | GET | `/` | Màn hình POS (`web/pos.html`) |
 | GET | `/health` | Kiểm tra sống, có chạm CSDL |
 | GET | `/api/info` | `branch_id`, `branch_name`, tên các bản sao |
-| GET | `/api/inventory` | Tồn của chi nhánh, kèm `version` |
+| GET | `/api/inventory` | Tồn của chi nhánh, kèm `version`; vòng 9 thêm `price` (giá hiện tại theo danh mục của chi nhánh, đồng), `active` (`false` = ngừng bán) |
 | GET | `/api/status` | Số sự kiện chờ trong outbox, `sync_stuck`, `relay`, RTT và tình trạng tới từng bản sao |
 | GET | `/api/snapshot` | Tồn kèm biến động mới nhất từng mã, đọc trong một câu lệnh: `{branch_id, cells: [{product_id, qty_on_hand, last_movement, node_time}]}`. Bản sao gọi khi đối soát; chỉ đọc |
 | GET | `/api/movement/{movement_id}` | Một dòng sổ cái kèm lúc relay gửi xong: `{branch_id, movement_id, product_id, move_type, qty_delta, qty_after, node_time, sent_at}` (`node_time` = giờ chi nhánh ghi biến động; `sent_at` = `outbox.sent_at`, NULL = chưa gửi). Dashboard gọi qua `/cn<N>/` để truy vết (vòng 4); chỉ đọc (PT-07) |
@@ -31,7 +32,13 @@ Tài liệu tự sinh: `http://localhost:8001/docs` (chi nhánh), `http://localh
 | POST | `/api/sale/random?count=20` | Bán nhanh `count` đơn ngẫu nhiên (dùng khi demo) |
 
 `/api/sale`, `/api/receipt` trả `{movement_id, product_id, qty_on_hand, version, elapsed_ms}`; gửi lại cùng
-`request_id` thì trả kết quả cũ kèm `replayed: true`.
+`request_id` thì trả kết quả cũ kèm `replayed: true`. Vòng 9: `/api/sale` thêm `unit_price` (giá lúc bán, đọc từ
+`product` của chính chi nhánh trong cùng transaction) và `amount` (= `qty × unit_price`); gửi lại trả đúng giá lần đầu.
+`/api/receipt` không có giá.
+
+`/api/status` có `catalog` (vòng 9, PT-15): `{version, last_ok_at, failing_since, last_error}`. `version` =
+`max(product.version)` (0 = danh mục nền); `last_ok_at` = lần cuối consumer danh mục hỏi được broker; `failing_since`
+= lỗi đầu tiên của đợt lỗi hiện tại (NULL = đang đọc được). POS hiện "Danh mục phiên bản N" và cảnh báo P-12.
 
 `/api/status` có `relay: {last_ok_at, failing_since, last_error}` (bảng `relay_status`): `failing_since` khác NULL
 thì POS hiện "Gửi lên Redpanda: lỗi từ HH:MM:SS".
@@ -59,6 +66,7 @@ lỗi của lần đó (NULL = chạy được); `rejected_items` = 20 dòng `ha
 | 404 `movement_not_found` | `/api/movement/{movement_id}`: không có biến động đó ở chi nhánh này |
 | 409 `version_conflict` | Gửi `version` mà tồn đã bị sửa; kèm `current_version` |
 | 422 `insufficient_stock` | Bán quá tồn; kèm `qty_on_hand` |
+| 409 `product_discontinued` | `/api/sale` mặt hàng đã ngừng bán (`active = false` trong danh mục của chi nhánh, vòng 9). Không ghi gì. Nhập hàng vẫn được |
 | 503 `branch_recovering` | `/api/sale`, `/api/receipt`, `/api/sale/random` khi chi nhánh đang RECOVERING (vòng 6), hoặc `recovery_loop` chưa chạy trong 10 giây gần nhất (`stale: true`); kèm `stale`. Không ghi gì; lời gọi đọc vẫn được |
 
 ## 2. Bản sao trung tâm (`ROLE=replica`, cổng 8000)
@@ -69,11 +77,13 @@ Mọi phản hồi có header `X-Served-By: replica-<X>`.
 |---|---|---|
 | GET | `/` | Dashboard (`web/dashboard.html`) |
 | GET | `/health` | Kiểm tra sống |
-| POST | `/api/heartbeat` | Nhận heartbeat. Body: `{branch_id, branch_name, node_time_ms, outbox_backlog, rtt_ms, branch_url, recovering}` (`branch_url` phải bắt đầu bằng `http://` hoặc `https://`; `recovering` mặc định `false`, vòng 6) |
-| POST | `/api/handoff` | Ghi hộ một lượt bán cho chi nhánh đang OFFLINE (vòng 6, PT-14). Body: `{branch_id, product_id, qty, request_id}` (`qty` 1–1000, `request_id` bắt buộc). Trả `{node, handoff_id, branch_id, product_id, qty, status, qty_on_hand}` (`qty_on_hand` = tồn tạm tính sau lượt này); gửi lại cùng `request_id` trả lượt cũ kèm `replayed: true` |
-| GET | `/api/handoff?branch_id=2` | Ghi hộ của một chi nhánh ở bản sao này: `{node, branch_id, accepting, counts: {pending, applied, rejected}, pending: [{handoff_id, request_id, product_id, qty}], stock: [{product_id, name, unit, reorder_point, qty_on_hand, version}]}`. `accepting` = kết luận đa số của bản sao này là OFFLINE (còn nhận ghi hộ); `pending` xếp theo `handoff_id`; `stock` cùng dạng `/api/inventory` của chi nhánh, `qty_on_hand` = tồn tạm tính, `version` = null. Chi nhánh kéo khi phục hồi, POS đọc khi ghi hộ. Chỉ đọc |
+| POST | `/api/heartbeat` | Nhận heartbeat. Body: `{branch_id, branch_name, node_time_ms, outbox_backlog, rtt_ms, branch_url, recovering, catalog_version}` (`branch_url` phải bắt đầu bằng `http://` hoặc `https://`; `recovering` mặc định `false`, vòng 6; `catalog_version` = phiên bản danh mục chi nhánh đang dùng, vòng 9) |
+| POST | `/api/handoff` | Ghi hộ một lượt bán cho chi nhánh đang OFFLINE (vòng 6, PT-14). Body: `{branch_id, product_id, qty, request_id}` (`qty` 1–1000, `request_id` bắt buộc). Trả `{node, handoff_id, branch_id, product_id, qty, unit_price, status, qty_on_hand}` (`qty_on_hand` = tồn tạm tính sau lượt này; `unit_price` = giá trong danh mục của bản sao này lúc nhận, vòng 9); gửi lại cùng `request_id` trả lượt cũ kèm `replayed: true` |
+| GET | `/api/handoff?branch_id=2` | Ghi hộ của một chi nhánh ở bản sao này: `{node, branch_id, accepting, counts: {pending, applied, rejected}, pending: [{handoff_id, request_id, product_id, qty, unit_price}], stock: [{product_id, name, unit, reorder_point, price, active, qty_on_hand, version}]}`. `accepting` = kết luận đa số của bản sao này là OFFLINE (còn nhận ghi hộ); `pending` xếp theo `handoff_id`; `stock` cùng dạng `/api/inventory` của chi nhánh, `qty_on_hand` = tồn tạm tính, `version` = null. Chi nhánh kéo khi phục hồi, POS đọc khi ghi hộ. Chỉ đọc |
 | POST | `/api/handoff/ack` | Chi nhánh báo kết quả áp, sau khi đã commit. Body: `{branch_id, results: [{handoff_id, status, movement_id, reason}]}`, `status` ∈ `APPLIED`, `REJECTED`. Chỉ đổi lượt còn PENDING của đúng chi nhánh đó; trả `{node, updated}` |
-| GET | `/api/overview` | Mọi thứ dashboard cần trong một lần gọi: `served_by`, `nodes`, `inventory`, `events`, `digest` |
+| GET | `/api/overview` | Mọi thứ dashboard cần trong một lần gọi: `served_by`, `nodes`, `inventory`, `events`, `digest`; vòng 9 thêm `catalog` (như `/api/catalog`), `catalog_version` (`max(product.version)` của bản sao này), `revenue` (`{"2": {amount, sales}}`: doanh thu trong ngày theo chi nhánh từ `event_log` của bản sao này, `docs/db.md` mục 3) |
+| PUT | `/api/catalog/{product_id}` | Trụ sở thêm hoặc sửa một mặt hàng (vòng 9, PT-15). Body `CatalogChange`: `{name, unit, price, reorder_point, active}`, trạng thái ĐẦY ĐỦ (`price` số nguyên 0–100.000.000 đồng, không nhận số lẻ; `reorder_point` ≥ 0; `active` mặc định `true`). Bản sao đưa bản ghi lên topic `catalog` (`acks=all`, ngoài mọi transaction), **không** ghi CSDL của mình (consumer của nó áp như mọi node). Trả `{node, product_id, version}`, `version` = offset + 1. Lũy đẳng: nginx thử lại thì chỉ thêm một bản ghi cùng nội dung |
+| GET | `/api/catalog` | Danh mục của bản sao này: `[{product_id, name, unit, reorder_point, price, active, version}]`. Chỉ đọc |
 | GET | `/api/digest` | Dấu vân tay, tổng tồn, `last_movement_by_branch`, bộ đếm và trạng thái broker của sink, `sync_peers` |
 | GET | `/api/snapshot` | Mọi ô của bảng tổng hợp, để bản sao khác gossip: `{node, cells: [{branch_id, product_id, qty_on_hand, last_movement, node_time}]}` |
 | GET | `/api/views` | Góc nhìn của bản sao này về từng chi nhánh, để bản sao khác kết luận theo đa số (vòng 5, PT-13): `{node, branches: [{branch_id, state, seconds_since_seen}]}`, `state` ∈ `ONLINE`, `SUSPECT`, `OFFLINE` (ngưỡng ở `docs/spec.md` mục 4). Chỉ đọc |
@@ -104,9 +114,18 @@ Mã lỗi `/api/handoff` (vòng 6):
 
 | Mã lỗi | Khi nào |
 |---|---|
+| 409 `product_discontinued` | Mặt hàng đã ngừng bán trong danh mục của bản sao này (vòng 9). Lượt đã nhận trước đó vẫn được chi nhánh áp |
 | 404 `product_not_found` | Bản sao không có ô (chi nhánh, mã hàng) trong snapshot |
 | 409 `branch_not_offline` | Kết luận đa số của bản sao này về chi nhánh không phải OFFLINE (PT-13): không ghi hộ |
 | 422 `insufficient_stock` | Tồn tạm tính không đủ; kèm `qty_on_hand` (tồn tạm tính) |
+
+Mã lỗi `PUT /api/catalog/{product_id}` (vòng 9): 422 (body sai model, kể cả giá lẻ, giá âm, tên rỗng); 503
+`catalog_unavailable` (broker không xác nhận trong 8 giây, ví dụ mất đa số broker: sửa danh mục cần đa số broker,
+bán hàng thì không).
+
+`digest` có thêm `catalog` (vòng 9): `{version, last_ok_at, failing_since, last_error}` của consumer danh mục trong
+`replica_api` này (như `/api/status` của chi nhánh), cho cảnh báo D-24. `nodes` có `catalog_version` của từng chi
+nhánh (theo heartbeat), cho cột "Danh mục" và cảnh báo D-23.
 
 `digest` (trong `/api/digest`, `/api/overview`) có thêm `handoff`: `{"2": {pending, applied, rejected}}`, số lượt ghi
 hộ ở bản sao này theo chi nhánh (chỉ chi nhánh có ghi hộ). Mở qua nginx thì dashboard cộng qua digest của mọi bản sao.
@@ -141,8 +160,26 @@ mốc (chi nhánh, broker, bản sao) theo ba đồng hồ khác nhau: chỉ đ�
 
 ```json
 {"branch_id": 2, "movement_id": 57, "product_id": 3, "move_type": "SALE",
- "qty_delta": -1, "qty_after": 148, "node_time": "2026-11-19T08:25:39.033693+00:00"}
+ "qty_delta": -1, "qty_after": 148, "node_time": "2026-11-19T08:25:39.033693+00:00", "unit_price": 6000}
 ```
+
+  `unit_price` (vòng 9, PT-15): giá lúc bán, số nguyên (đồng), chỉ SALE có; INIT, RECEIPT là `null`.
+
+- **Topic `catalog`** (vòng 9, PT-15): **1 phân hoạch** (mọi thay đổi xếp một hàng nên phiên bản danh mục của một node là
+  một số), RF như trên, `cleanup.policy=compact` (giữ bản ghi mới nhất của từng mã), `write.caching=false`. Chỉ
+  `topic-init` tạo. Khoá `"<product_id>"`; giá trị là trạng thái đầy đủ của mặt hàng (model `CatalogRecord`):
+
+```json
+{"product_id": 21, "name": "Bánh bao nhân thịt", "unit": "cái", "price": 15000, "reorder_point": 10, "active": true}
+```
+
+  Phiên bản = offset + 1 (leader Raft cấp, không dùng đồng hồ), không nằm trong JSON; 0 = danh mục nền `db/product.sql`.
+  Producer: `replica_api` khi nhận `PUT /api/catalog/{product_id}`, `acks=all`, `enable.idempotence=true`,
+  `message.timeout.ms=8000`. Consumer: luồng `catalog_loop` (`api/workers/catalog.py`) trong mọi `branch_api` và
+  `replica_api`, `group.id` `catalog-cn<BRANCH_ID>` / `catalog-<NODE_NAME>` chỉ để đặt tên (librdkafka bắt buộc có),
+  **không commit offset**: `assign` phân hoạch 0 từ offset `max(product.version)` lấy trong CSDL, áp bằng
+  `apply_catalog` (`docs/db.md` mục 1); offset ngoài khoảng thì đọc lại từ đầu. Mỗi 5 giây hỏi watermark để biết còn đọc
+  được broker (`catalog` trong `/api/status`, digest).
 
 - Producer: `acks=all`, `enable.idempotence=true` (gửi lại không trùng, không đảo thứ tự trong phân hoạch),
   `message.timeout.ms=8000`. Write caching tắt nên `acks=all` nghĩa là đa số broker đã ghi đĩa (fsync).
@@ -160,7 +197,7 @@ mốc (chi nhánh, broker, bản sao) theo ba đồng hồ khác nhau: chỉ đ�
 Từ vòng 5 mỗi máy chạy một nginx (cổng vào), cấu hình giống hệt nhau: vào cổng nào cũng tới được mọi bản sao và mọi
 chi nhánh. Tên upstream được phân giải động (`resolve`, `resolver 127.0.0.11`, cần nginx ≥ 1.27.3), nên nginx khởi
 động được cả khi node khác chưa chạy hoặc đang bị rút mạng (tên chưa có thì đường đó trả 502). Mọi phản hồi có
-`Access-Control-Allow-Origin: *`; `OPTIONS` trả 204 (cho phép `GET`, `POST`, header `Content-Type`), để trang mở từ
+`Access-Control-Allow-Origin: *`; `OPTIONS` trả 204 (cho phép `GET`, `POST`, `PUT` (vòng 9: sửa danh mục), header `Content-Type`), để trang mở từ
 cổng này gọi được cổng khác khi chuyển cổng. Không dùng cookie hay xác thực.
 
 | Đường dẫn | Tới | Ghi chú |

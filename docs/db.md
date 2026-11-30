@@ -6,14 +6,29 @@ File khởi tạo ở `db/`; chỉ chạy khi volume trống.
 
 ## 1. Dùng chung: `product` (`db/product.sql`)
 
-Danh mục 20 sản phẩm, **giống hệt nhau** ở mọi CSDL. Ở bản demo, mọi CSDL nạp cùng một file lúc khởi tạo; trong đề
-tài đầy đủ, bảng này được nhân bản từ trung tâm xuống.
+Danh mục do trụ sở quản lý (vòng 9, PT-15). `db/product.sql` là **danh mục nền** (20 mặt hàng có giá, phiên bản 0),
+nạp giống hệt nhau vào mọi CSDL lúc khởi tạo, để chi nhánh khởi động lần đầu mà không có broker vẫn bán được. Mọi thay
+đổi sau đó chỉ đi qua topic compacted `catalog` (`docs/api.md` mục 3): mỗi node có một consumer tự áp.
 
 | Cột | Ý nghĩa |
 |---|---|
-| `product_id` | Khoá chính |
+| `product_id` | Khoá chính (mã hàng; trụ sở tự đặt khi thêm mặt hàng) |
 | `name`, `unit` | Tên, đơn vị tính |
 | `reorder_point` | Dưới mức này thì cần đặt thêm hàng (dashboard tô màu) |
+| `price` | Giá bán hiện tại, `INT >= 0`, đồng (không dùng số thực) |
+| `active` | `false` = ngừng bán: chi nhánh từ chối bán (409 `product_discontinued`), vẫn cho nhập; tồn giữ nguyên |
+| `version` | `BIGINT`, offset + 1 của bản ghi `catalog` đã áp vào dòng này; 0 = danh mục nền. `max(version)` = phiên bản danh mục của node và là offset bắt đầu đọc của consumer |
+
+Quy tắc áp (`apply_catalog(record, version)` ở cả `services/branch.py` và `services/replica.py`, PT-15), MỘT transaction:
+- Kiểm bản ghi bằng model `CatalogRecord`; sai thì ném lỗi, không ghi gì (consumer ghi log, đọc tiếp).
+- `INSERT INTO product ... ON CONFLICT (product_id) DO UPDATE ... WHERE product.version < EXCLUDED.version`: chỉ ghi đè
+  khi phiên bản lớn hơn; áp lại cùng bản ghi hay bản ghi cũ đến sau thì không đổi gì (trả `stale`, không thì `applied`).
+- Chỉ ở chi nhánh, mặt hàng **mới**: thêm `inventory` tồn 0 và `record_movement(INIT, 0)` (sổ cái, outbox) trong cùng
+  transaction (PT-02), để trung tâm có ô (chi nhánh, mã mới) với số 0 qua đúng đường sự kiện. Áp lại không thêm INIT.
+- Tiến độ đọc nằm trong CSDL: consumer `assign` phân hoạch 0 từ offset `max(product.version)`, không dùng offset của
+  consumer group. Chi nhánh mới hoặc mất dữ liệu có phiên bản 0 nên tự đọc lại topic từ đầu (topic compacted giữ bản
+  ghi mới nhất của từng mã). Giới hạn: mất dữ liệu đa số broker mà CSDL còn thì offset đánh lại từ 0, bản ghi mới có
+  phiên bản nhỏ hơn số đã áp và bị bỏ qua: phải `make local-reset` (`docs/spec.md` mục 6).
 
 ## 2. CSDL chi nhánh (`db/branch.sql`)
 
@@ -22,7 +37,7 @@ Chỉ chứa tồn kho của chính chi nhánh đó, không biết gì về chi 
 | Bảng | Vai trò | Ràng buộc quan trọng |
 |---|---|---|
 | `inventory` | Tồn hiện tại, một dòng một mã hàng | `qty_on_hand >= 0`; `version` tăng mỗi lần sửa (khoá lạc quan) |
-| `stock_movement` | Sổ cái biến động, **chỉ ghi thêm** | `movement_id` BIGSERIAL tăng dần trong chi nhánh; `move_type` ∈ INIT, SALE, RECEIPT; `request_id` UNIQUE |
+| `stock_movement` | Sổ cái biến động, **chỉ ghi thêm** | `movement_id` BIGSERIAL tăng dần trong chi nhánh; `move_type` ∈ INIT, SALE, RECEIPT; `request_id` UNIQUE; `unit_price` (vòng 9): giá lúc bán, có giá trị khi và chỉ khi SALE (CHECK) |
 | `outbox` | Hộp thư đi: sự kiện chờ relay gửi | `event_id` = `movement_id`; `sent_at IS NULL` = chưa gửi; chỉ mục riêng cho dòng chưa gửi |
 | `relay_status` | Trạng thái gửi của relay, hiện lên POS | Đúng một dòng (`id = 1`); `last_ok_at`, `failing_since` (NULL = đang gửi được), `last_error` |
 | `handoff_rejected` | Lượt ghi hộ chi nhánh đã từ chối lúc áp lại (vòng 6, PT-14) | `request_id` khoá chính; `product_id`, `qty`, `reason` (`insufficient_stock`, `product_not_found`), `qty_on_hand` (tồn lúc từ chối), `rejected_at`. Quyết định đã chốt: kéo lại lượt đó thì vẫn REJECTED, kể cả khi tồn đã tăng |
@@ -32,6 +47,10 @@ Quy tắc ghi (`api/services/branch.py`):
 - Trừ tồn bằng một câu `UPDATE ... WHERE qty_on_hand + delta >= 0`: Postgres khoá dòng, hai quầy cùng bán một mã
   hàng xếp hàng lần lượt, không bán lố.
 - Gửi lại cùng `request_id` thì trả kết quả cũ, không trừ lần hai.
+- Bán (vòng 9, PT-15): trong cùng transaction đọc `price`, `active` từ `product` của chính chi nhánh; `active = false`
+  thì 409 `product_discontinued`, không ghi gì; ghi `unit_price` vào sổ cái và payload outbox. Ghi hộ áp lại dùng
+  `unit_price` của lượt ghi hộ (giá bản sao chốt lúc nhận) và không kiểm `active` (khách đã cầm hàng ra). Nhập hàng
+  không có giá, không kiểm `active`.
 - Lần chạy đầu, mỗi mã hàng có một biến động `INIT` đi qua outbox như mọi lượt bán, nên trung tâm nhận tồn ban đầu
   qua đúng con đường sự kiện.
 
@@ -95,12 +114,12 @@ Cột từng bảng:
 
 | Bảng | Cột |
 |---|---|
-| `node_status` | `branch_id` (khoá chính), `branch_name`, `last_seen` (giờ trung tâm lúc nhận), `node_time` (giờ chi nhánh), `outbox_backlog`, `rtt_ms`, `branch_url` (địa chỉ POS chi nhánh tự báo trong heartbeat, dùng để đối soát), `recovering` (chi nhánh tự báo đang RECOVERING, vòng 6; không đổi `state`, `verdict`) |
-| `handoff` | `handoff_id`, `branch_id`, `request_id`, `product_id`, `qty` (1–1000), `status`, `movement_id` (APPLIED: biến động chi nhánh tạo ra), `reason` (REJECTED: `insufficient_stock`, `product_not_found`), `created_at` (giờ bản sao nhận, chỉ để hiển thị), `decided_at` (lúc nhận ack) |
-| `inventory_snapshot` | `branch_id`, `product_id` (khoá chính kép), `qty_on_hand`, `last_movement`, `node_time` (giờ chi nhánh của biến động đó), `updated_at` (giờ trung tâm cập nhật), `source` (kênh đã ghi giá trị hiện tại: `kafka`, `gossip`, `reconcile`; không nằm trong dấu vân tay) |
+| `node_status` | `branch_id` (khoá chính), `branch_name`, `last_seen` (giờ trung tâm lúc nhận), `node_time` (giờ chi nhánh), `outbox_backlog`, `rtt_ms`, `branch_url` (địa chỉ POS chi nhánh tự báo trong heartbeat, dùng để đối soát), `recovering` (chi nhánh tự báo đang RECOVERING, vòng 6; không đổi `state`, `verdict`), `catalog_version` (vòng 9: phiên bản danh mục chi nhánh báo trong heartbeat gần nhất; NULL = chưa báo) |
+| `handoff` | `handoff_id`, `branch_id`, `request_id`, `product_id`, `qty` (1–1000), `unit_price` (vòng 9: giá trong `product` của bản sao này lúc nhận; chi nhánh áp đúng giá này), `status`, `movement_id` (APPLIED: biến động chi nhánh tạo ra), `reason` (REJECTED: `insufficient_stock`, `product_not_found`), `created_at` (giờ bản sao nhận, chỉ để hiển thị), `decided_at` (lúc nhận ack) |
+| `inventory_snapshot` | `branch_id`, `product_id` (khoá chính kép; vòng 9: **không** có khoá ngoại tới `product`, xem dưới), `qty_on_hand`, `last_movement`, `node_time` (giờ chi nhánh của biến động đó), `updated_at` (giờ trung tâm cập nhật), `source` (kênh đã ghi giá trị hiện tại: `kafka`, `gossip`, `reconcile`; không nằm trong dấu vân tay) |
 | `sync_peer` | `peer` (khoá chính: tên bản sao `A`, hoặc `CN2` cho chi nhánh), `channel` (`gossip` hoặc `reconcile`), `last_ok_at` (lần cuối gọi được và merge xong), `failing_since` (lỗi đầu tiên của đợt lỗi hiện tại; NULL = đang gọi được), `last_error`, `cells_patched` (tổng số ô đã vá nhờ nơi này) |
 | `peer_view` | `peer` (tên bản sao khác `A`), `branch_id` (khoá chính kép), `state` (`ONLINE`, `SUSPECT`, `OFFLINE`, theo đánh giá của `peer`), `seconds_since_seen` (tuổi heartbeat theo đồng hồ của `peer`, chỉ để hiển thị), `received_at` (giờ bản sao NÀY nhận góc nhìn; cũ quá 15 giây thì bỏ) |
-| `event_log` | `branch_id`, `movement_id` (khoá chính kép), `product_id`, `move_type`, `qty_delta`, `qty_after`, `node_time` (giờ chi nhánh tạo sự kiện), `received_at` (giờ trung tâm nhận), `kafka_partition`, `kafka_offset` (vị trí trên Redpanda, để truy vết), `kafka_ts` (timestamp Kafka của thông điệp: topic đặt `LogAppendTime` nên là giờ broker leader ghi; NULL nếu không có) |
+| `event_log` | `branch_id`, `movement_id` (khoá chính kép), `product_id`, `move_type`, `qty_delta`, `qty_after`, `node_time` (giờ chi nhánh tạo sự kiện), `received_at` (giờ trung tâm nhận), `kafka_partition`, `kafka_offset` (vị trí trên Redpanda, để truy vết), `kafka_ts` (timestamp Kafka của thông điệp: topic đặt `LogAppendTime` nên là giờ broker leader ghi; NULL nếu không có), `unit_price` (vòng 9: giá lúc bán của SALE, NULL với INIT, RECEIPT) |
 | `dead_letter` | `dead_letter_id` (BIGSERIAL), `kafka_partition`, `kafka_offset`, `raw` (BYTEA: nội dung thô; TEXT không nhận byte NUL hay UTF-8 hỏng), `reason`, `error` (chi tiết, tối đa 500 ký tự), `received_at` (giờ bản sao nhận) |
 | `sink_stats` | `id` (luôn 1), `processed`, `duplicates`, `last_event_at`, `broker_ok` (NULL = chưa kiểm), `broker_lost_at` (mốc mất broker đầu tiên của đợt hiện tại; NULL = đang đọc được), `lag` (số sự kiện trên Redpanda chưa áp, đo lần được gần nhất), `broker_checked_at` (lần kiểm gần nhất; cũ quá nghĩa là sink đã dừng), `brokers_up` (`INT[]`, mã broker sink thấy còn sống ở lần kiểm gần nhất, theo metadata; NULL = không hỏi được) |
 
@@ -118,7 +137,8 @@ Thông điệp hỏng (vòng 8, PT-06; `handle_message(raw, partition, offset, k
 `dead_letter`, sink gọi rồi mới commit offset):
 - Parse JSON lỗi hoặc không phải object: `invalid_json`. Thiếu trường, sai kiểu, giá trị ngoài miền (model
   `MovementEvent`): `invalid_event`. CSDL từ chối vĩnh viễn trong `apply_event` (`psycopg.DataError`,
-  `psycopg.IntegrityError`, ví dụ mã hàng không có trong `product`; transaction đó đã rollback): `apply_error`.
+  `psycopg.IntegrityError`, ví dụ số vượt kiểu cột; transaction đó đã rollback): `apply_error`. Từ vòng 9 mã hàng chưa
+  có trong `product` không còn là lỗi (không có khoá ngoại, xem "Thứ tự giữa hai topic").
 - `record_dead_letter`: MỘT câu `INSERT ... ON CONFLICT (kafka_partition, kafka_offset) DO NOTHING`, ngoài transaction
   của `apply_event`. Xong mới commit offset.
 - Lỗi CSDL tạm thời (`psycopg.OperationalError`, gồm `PoolTimeout`; `psycopg.InterfaceError`): `handle_message` ném
@@ -165,6 +185,20 @@ Quy tắc ghi của kênh trực tiếp (vòng 3; `workers/gossip.py` gọi mạ
 - Bản sao không ghi gì vào CSDL chi nhánh (PT-07): chỉ đổi bảng của chính nó khi chi nhánh báo.
 - Ghi hộ không đổi `inventory_snapshot` và dấu vân tay: số tồn chỉ đổi khi chi nhánh áp xong và sự kiện đi qua
   Redpanda như mọi lượt bán.
+
+**Thứ tự giữa hai topic** (vòng 9): lượt bán mặt hàng mới (`inventory.movement`) có thể tới bản sao trước bản ghi
+danh mục của nó (`catalog`), vì hai topic không có thứ tự chung. `inventory_snapshot` không có khoá ngoại tới `product`
+(`event_log` vốn không có), nên `apply_event`, gossip, đối soát không bị CSDL từ chối vì thiếu mã hàng và lượt bán không
+vào `dead_letter`. `query_inventory`, `query_events` nối `product` bằng `FULL JOIN` / `LEFT JOIN`: mã chưa có trong
+danh mục hiện "Mã 21 (chưa có trong danh mục)" cho tới khi bản ghi danh mục tới.
+
+**Doanh thu** (`query_revenue(conn)`, vòng 9): theo chi nhánh, trong ngày: `Σ(-qty_delta × unit_price)` và số lượt của
+các dòng `event_log` SALE có ngày của `node_time` ở múi giờ `Asia/Ho_Chi_Minh` (`REVENUE_TZ`) bằng ngày hôm nay của
+`replica_db`. Ngày theo giờ chi nhánh ghi lượt bán nên cùng một lượt rơi vào cùng một ngày ở mọi bản sao; chỉ để gom
+nhóm, không để so thứ tự (PT-05). Đổi giá giữa ngày không ảnh hưởng: mỗi lượt mang giá của nó. Lượt ghi hộ REJECTED
+không có sự kiện nên không tính. Giới hạn: tính từ dữ liệu bản sao đã nhận qua Redpanda; ô vá bằng gossip hay đối soát
+không có dòng nhật ký, nên bản sao đã lỡ sự kiện (K8) có doanh thu thấp hơn mãi (dashboard ghi "theo dữ liệu bản sao X
+đã nhận").
 
 **Ô được vá không có dòng `event_log`**: gossip và đối soát chỉ mang số tồn mới nhất của ô, không mang các lượt
 bán ở giữa, nên không bịa dòng nhật ký. Hệ quả: `query_events` (danh sách sự kiện trên dashboard) thiếu các lượt đó

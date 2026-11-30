@@ -14,13 +14,16 @@ CREATE TABLE node_status (
     outbox_backlog INT         NOT NULL DEFAULT 0, -- số sự kiện chi nhánh chưa gửi được
     rtt_ms         INT,                            -- thời gian một vòng heartbeat, đo ở chi nhánh
     branch_url     TEXT,                           -- địa chỉ POS chi nhánh tự báo; đối soát gọi <branch_url>/api/snapshot
-    recovering     BOOLEAN     NOT NULL DEFAULT false -- chi nhánh tự báo đang RECOVERING (vòng 6); không đổi state, verdict
+    recovering     BOOLEAN     NOT NULL DEFAULT false, -- chi nhánh tự báo đang RECOVERING (vòng 6); không đổi state, verdict
+    catalog_version BIGINT                          -- phiên bản danh mục chi nhánh đang dùng, theo heartbeat (vòng 9)
 );
 
 -- Bảng tổng hợp tồn kho toàn chuỗi. Mỗi dòng = một mã hàng ở một chi nhánh.
+-- Vòng 9: KHÔNG có khoá ngoại tới product. Lượt bán mặt hàng mới (topic inventory.movement) có thể tới trước bản ghi
+-- danh mục của nó (topic catalog): giữ ô, tên hiện khi danh mục tới; không để lượt đó vào dead_letter.
 CREATE TABLE inventory_snapshot (
     branch_id     INT         NOT NULL,
-    product_id    INT         NOT NULL REFERENCES product,
+    product_id    INT         NOT NULL,
     qty_on_hand   INT         NOT NULL,
     last_movement BIGINT      NOT NULL,  -- movement_id mới nhất đã áp vào dòng này
     node_time     TIMESTAMPTZ,           -- giờ chi nhánh ghi nhận biến động đó
@@ -45,6 +48,7 @@ CREATE TABLE event_log (
     kafka_partition INT,
     kafka_offset    BIGINT,
     kafka_ts        TIMESTAMPTZ,  -- timestamp Kafka (topic LogAppendTime: giờ broker leader ghi), để truy vết
+    unit_price      INT,          -- giá lúc bán (vòng 9), chỉ SALE; doanh thu = Σ(-qty_delta × unit_price)
     PRIMARY KEY (branch_id, movement_id)
 );
 CREATE INDEX event_log_recent ON event_log (received_at DESC);
@@ -95,6 +99,7 @@ CREATE TABLE handoff (
     request_id  TEXT        NOT NULL,
     product_id  INT         NOT NULL,
     qty         INT         NOT NULL CHECK (qty BETWEEN 1 AND 1000),
+    unit_price  INT         NOT NULL CHECK (unit_price >= 0),  -- giá bản sao chốt lúc nhận (vòng 9); chi nhánh áp đúng giá này
     status      TEXT        NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPLIED', 'REJECTED')),
     movement_id BIGINT,                              -- APPLIED: biến động chi nhánh tạo ra
     reason      TEXT,                                -- REJECTED: insufficient_stock, product_not_found

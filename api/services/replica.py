@@ -5,6 +5,7 @@ Bản sao KHÔNG giữ bản chính của tồn kho và KHÔNG gọi thẳng CSD
 Nó chỉ đọc/ghi CSDL của chính mình: bảng tổng hợp dựng lại từ sự kiện.
 """
 import json
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import psycopg
@@ -12,10 +13,11 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from common.config import (NODE_NAME, NODE_TIMEOUT_S, RECONCILE_AFTER_S, REPLICA_NAMES, SINK_STALE_S,
+from common.config import (NODE_NAME, NODE_TIMEOUT_S, RECONCILE_AFTER_S, REPLICA_NAMES, REVENUE_TZ, SINK_STALE_S,
                            SUSPECT_AFTER_S, VIEW_STALE_S)
 from common.db import pool
-from common.models import BranchView, HandoffAck, HandoffSale, Heartbeat, MovementEvent, SnapshotCell
+from common.models import (BranchView, CatalogChange, CatalogRecord, HandoffAck, HandoffSale, Heartbeat,
+                           MovementEvent, SnapshotCell)
 
 
 # ---------------------------------------------------------------------------
@@ -34,11 +36,11 @@ def apply_event(e: dict, partition: int | None = None, offset: int | None = None
         inserted = conn.execute(
             """INSERT INTO event_log (branch_id, movement_id, product_id, move_type,
                                       qty_delta, qty_after, node_time,
-                                      kafka_partition, kafka_offset, kafka_ts)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                      kafka_partition, kafka_offset, kafka_ts, unit_price)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (branch_id, movement_id) DO NOTHING""",
             (e["branch_id"], e["movement_id"], e["product_id"], e["move_type"],
-             e["qty_delta"], e["qty_after"], e["node_time"], partition, offset, kafka_ts),
+             e["qty_delta"], e["qty_after"], e["node_time"], partition, offset, kafka_ts, e.get("unit_price")),
         ).rowcount
 
         if inserted == 0:  # lớp chống trùng thứ nhất
@@ -218,13 +220,15 @@ def record_heartbeat(hb: Heartbeat) -> None:
     with pool.connection() as conn:
         conn.execute(
             """INSERT INTO node_status (branch_id, branch_name, last_seen, node_time,
-                                        outbox_backlog, rtt_ms, branch_url, recovering)
-               VALUES (%s, %s, now(), %s, %s, %s, %s, %s)
+                                        outbox_backlog, rtt_ms, branch_url, recovering, catalog_version)
+               VALUES (%s, %s, now(), %s, %s, %s, %s, %s, %s)
                ON CONFLICT (branch_id) DO UPDATE
                SET branch_name = EXCLUDED.branch_name, last_seen = now(),
                    node_time = EXCLUDED.node_time, outbox_backlog = EXCLUDED.outbox_backlog,
-                   rtt_ms = EXCLUDED.rtt_ms, branch_url = EXCLUDED.branch_url, recovering = EXCLUDED.recovering""",
-            (hb.branch_id, hb.branch_name, node_time, hb.outbox_backlog, hb.rtt_ms, hb.branch_url, hb.recovering),
+                   rtt_ms = EXCLUDED.rtt_ms, branch_url = EXCLUDED.branch_url, recovering = EXCLUDED.recovering,
+                   catalog_version = EXCLUDED.catalog_version""",
+            (hb.branch_id, hb.branch_name, node_time, hb.outbox_backlog, hb.rtt_ms, hb.branch_url, hb.recovering,
+             hb.catalog_version),
         )
 
 
@@ -290,23 +294,27 @@ def store_handoff(req: HandoffSale) -> dict:
             (req.branch_id, req.product_id),
         ).fetchone()
         old = conn.execute(
-            """SELECT handoff_id, branch_id, product_id, qty, status FROM handoff
+            """SELECT handoff_id, branch_id, product_id, qty, unit_price, status FROM handoff
                WHERE branch_id = %s AND request_id = %s""",
             (req.branch_id, req.request_id),
         ).fetchone()
         if old is None and _verdict(conn, req.branch_id) != "OFFLINE":
             raise HTTPException(409, {"error": "branch_not_offline"})
-        if cell is None:
+        # Giá chốt lúc nhận theo danh mục của bản sao này (vòng 9, PT-15); mã chưa có trong danh mục thì chưa có giá
+        prod = conn.execute("SELECT price, active FROM product WHERE product_id = %s", (req.product_id,)).fetchone()
+        if cell is None or prod is None:
             raise HTTPException(404, {"error": "product_not_found"})
         provisional = cell["qty_on_hand"] - _pending_qty(conn, req.branch_id, req.product_id)
         if old:
             return {"node": NODE_NAME, **old, "qty_on_hand": provisional, "replayed": True}
+        if not prod["active"]:
+            raise HTTPException(409, {"error": "product_discontinued"})
         if provisional < req.qty:
             raise HTTPException(422, {"error": "insufficient_stock", "qty_on_hand": provisional})
         row = conn.execute(
-            """INSERT INTO handoff (branch_id, request_id, product_id, qty) VALUES (%s, %s, %s, %s)
-               RETURNING handoff_id, branch_id, product_id, qty, status""",
-            (req.branch_id, req.request_id, req.product_id, req.qty),
+            """INSERT INTO handoff (branch_id, request_id, product_id, qty, unit_price) VALUES (%s, %s, %s, %s, %s)
+               RETURNING handoff_id, branch_id, product_id, qty, unit_price, status""",
+            (req.branch_id, req.request_id, req.product_id, req.qty, prod["price"]),
         ).fetchone()
     return {"node": NODE_NAME, **row, "qty_on_hand": provisional - req.qty}
 
@@ -315,7 +323,7 @@ def query_handoff(conn, branch_id: int) -> dict:
     """Ghi hộ của một chi nhánh ở bản sao này (GET /api/handoff). Chỉ đọc.
     accepting = còn nhận ghi hộ (kết luận đa số OFFLINE): chi nhánh chưa được ONLINE khi còn bản sao như vậy."""
     pending = conn.execute(
-        """SELECT handoff_id, request_id, product_id, qty FROM handoff
+        """SELECT handoff_id, request_id, product_id, qty, unit_price FROM handoff
            WHERE branch_id = %s AND status = 'PENDING' ORDER BY handoff_id""",
         (branch_id,),
     ).fetchall()
@@ -328,7 +336,7 @@ def query_handoff(conn, branch_id: int) -> dict:
     ).fetchone()
     # Cùng dạng GET /api/inventory của chi nhánh, để POS dùng chung bảng hàng; qty_on_hand = tồn tạm tính
     stock = conn.execute(
-        """SELECT p.product_id, p.name, p.unit, p.reorder_point,
+        """SELECT p.product_id, p.name, p.unit, p.reorder_point, p.price, p.active,
                   s.qty_on_hand - coalesce(h.q, 0)::int AS qty_on_hand, NULL::int AS version
            FROM inventory_snapshot s JOIN product p USING (product_id)
            LEFT JOIN (SELECT product_id, sum(qty) AS q FROM handoff
@@ -364,7 +372,7 @@ def query_nodes(conn):
     bị chia cắt, hai bản sao có thể thấy khác nhau; `views` ghép góc nhìn của mọi bản sao, `verdict` là kết luận theo
     đa số (PT-13)."""
     rows = conn.execute(
-        """SELECT n.branch_id, n.branch_name, n.outbox_backlog, n.rtt_ms, n.last_seen, n.recovering,
+        """SELECT n.branch_id, n.branch_name, n.outbox_backlog, n.rtt_ms, n.last_seen, n.recovering, n.catalog_version,
                   n.last_seen > now() - make_interval(secs => %s)      AS alive,
                   round(extract(epoch FROM now() - n.last_seen))::int  AS seconds_since_seen,
                   extract(epoch FROM now() - n.last_seen)::float       AS age_s,
@@ -405,18 +413,21 @@ def query_views(conn) -> dict:
 
 def query_inventory(conn):
     """Tồn toàn chuỗi. Người xem thấy MỘT bảng, không cần biết số đến từ máy nào."""
+    # FULL JOIN (vòng 9): lượt bán mặt hàng mới có thể tới trước bản ghi danh mục của nó; ô vẫn hiện, tên tạm
     rows = conn.execute(
-        """SELECT p.product_id, p.name, p.unit, p.reorder_point,
+        """SELECT product_id, coalesce(p.name, 'Mã ' || product_id || ' (chưa có trong danh mục)') AS name,
+                  coalesce(p.unit, '') AS unit, coalesce(p.reorder_point, 0) AS reorder_point,
+                  coalesce(p.active, true) AS active,
                   s.branch_id, s.qty_on_hand, s.updated_at, s.source, s.last_movement
            FROM product p
-           LEFT JOIN inventory_snapshot s USING (product_id)
-           ORDER BY p.product_id, s.branch_id"""
+           FULL JOIN inventory_snapshot s USING (product_id)
+           ORDER BY product_id, s.branch_id"""
     ).fetchall()
     products: dict[int, dict] = {}
     for r in rows:
         p = products.setdefault(r["product_id"], {
             "product_id": r["product_id"], "name": r["name"], "unit": r["unit"],
-            "reorder_point": r["reorder_point"], "total": 0, "by_branch": {},
+            "reorder_point": r["reorder_point"], "active": r["active"], "total": 0, "by_branch": {},
         })
         if r["branch_id"] is not None:
             p["by_branch"][r["branch_id"]] = {
@@ -432,10 +443,10 @@ def query_inventory(conn):
 
 def query_events(conn, limit=30):
     return conn.execute(
-        """SELECT e.*, p.name AS product_name,
+        """SELECT e.*, coalesce(p.name, 'Mã ' || e.product_id) AS product_name,
                   -- trễ từ lúc chi nhánh ghi nhận tới lúc bản sao này nhận được
                   round(extract(epoch FROM e.received_at - e.node_time) * 1000)::bigint AS lag_ms
-           FROM event_log e JOIN product p USING (product_id)
+           FROM event_log e LEFT JOIN product p USING (product_id)
            WHERE e.move_type <> 'INIT'
            ORDER BY e.received_at DESC, e.movement_id DESC
            LIMIT %s""",
@@ -534,3 +545,60 @@ def record_broker_check(ok: bool, lag: int | None, brokers_up: list[int] | None 
                    brokers_up = %(up)s""",
             {"ok": ok, "lag": lag, "up": brokers_up},
         )
+
+
+# ---------------------------------------------------------------------------
+# 5. Danh mục và doanh thu (vòng 9, PT-15)
+# ---------------------------------------------------------------------------
+def publish_catalog(product_id: int, change: CatalogChange, send: Callable[[dict], int]) -> dict:
+    """Trụ sở sửa một mặt hàng (PUT /api/catalog/{id}): đưa trạng thái ĐẦY ĐỦ lên topic `catalog` bằng `send` (trả offset
+    khi broker xác nhận, ném lỗi nếu không). Không ghi CSDL của mình: consumer của bản sao này áp như mọi node, nên topic
+    là nguồn ghi duy nhất. Không có transaction nào quanh lời gọi mạng."""
+    record = {"product_id": product_id, **change.model_dump()}
+    try:
+        offset = send(record)
+    except Exception as e:
+        raise HTTPException(503, {"error": "catalog_unavailable"}) from e
+    return {"node": NODE_NAME, "product_id": product_id, "version": offset + 1}
+
+
+def apply_catalog(record: dict, version: int) -> str:
+    """Áp một bản ghi danh mục (workers/catalog.py, version = offset + 1): chỉ ghi đè khi phiên bản lớn hơn, nên áp lại
+    hay lệch thứ tự không đổi gì. Bản sao không tạo ô tồn: ô chỉ đến từ sự kiện chi nhánh. Trả 'applied' hoặc 'stale'."""
+    rec = CatalogRecord.model_validate(record)
+    with pool.connection() as conn:
+        n = conn.execute(
+            """INSERT INTO product (product_id, name, unit, reorder_point, price, active, version)
+               VALUES (%(product_id)s, %(name)s, %(unit)s, %(reorder_point)s, %(price)s, %(active)s, %(v)s)
+               ON CONFLICT (product_id) DO UPDATE
+               SET name = EXCLUDED.name, unit = EXCLUDED.unit, reorder_point = EXCLUDED.reorder_point,
+                   price = EXCLUDED.price, active = EXCLUDED.active, version = EXCLUDED.version
+               WHERE product.version < EXCLUDED.version""",
+            {**rec.model_dump(), "v": version},
+        ).rowcount
+    return "applied" if n else "stale"
+
+
+def catalog_version(conn) -> int:
+    """Phiên bản danh mục bản sao này đang dùng = max(product.version); cũng là offset bắt đầu đọc topic."""
+    return conn.execute("SELECT coalesce(max(version), 0) AS v FROM product").fetchone()["v"]
+
+
+def query_catalog(conn) -> list[dict]:
+    return conn.execute(
+        "SELECT product_id, name, unit, reorder_point, price, active, version FROM product ORDER BY product_id"
+    ).fetchall()
+
+
+def query_revenue(conn) -> dict:
+    """Doanh thu trong ngày theo chi nhánh, từ event_log của bản sao này: Σ(-qty_delta × unit_price) các lượt SALE.
+    Ngày theo node_time (giờ chi nhánh) ở REVENUE_TZ, nên cùng một lượt rơi vào cùng ngày ở mọi bản sao; chỉ để gom
+    nhóm, không so thứ tự (PT-05). Lượt vá bằng gossip/đối soát không có dòng nhật ký nên không tính (docs/db.md)."""
+    return {r.pop("branch_id"): r for r in conn.execute(
+        """SELECT branch_id, sum(-qty_delta::bigint * unit_price)::bigint AS amount, count(*)::int AS sales
+           FROM event_log
+           WHERE move_type = 'SALE' AND unit_price IS NOT NULL
+             AND (node_time AT TIME ZONE %(tz)s)::date = (now() AT TIME ZONE %(tz)s)::date
+           GROUP BY branch_id ORDER BY branch_id""",
+        {"tz": REVENUE_TZ},
+    ).fetchall()}

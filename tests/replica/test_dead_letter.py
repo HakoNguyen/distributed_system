@@ -50,9 +50,9 @@ def test_wrong_type_goes_to_dead_letter(db, raw):
 
 
 def test_db_rejection_goes_to_dead_letter(db):
-    """PT-06: CSDL từ chối vĩnh viễn (mã hàng không có trong product, khoá ngoại) thì apply_error; transaction áp đã
-    rollback nên event_log không có dòng."""
-    assert replica.handle_message(raw_event(product_id=999), 0, 7) == "dead_letter"
+    """PT-06: CSDL từ chối vĩnh viễn (qty_delta vượt kiểu INT của cột: DataError) thì apply_error; transaction áp đã
+    rollback nên event_log không có dòng. Vòng 9: mã hàng chưa có trong product không còn là lỗi (bỏ khoá ngoại)."""
+    assert replica.handle_message(raw_event(qty_delta=2**40), 0, 7) == "dead_letter"
 
     [row] = dead_letters()
     assert row["reason"] == "apply_error"

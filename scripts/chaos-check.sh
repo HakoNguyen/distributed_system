@@ -44,7 +44,9 @@ fp_truth() {
     { curl -s -m 3 "http://localhost:$((8001 + (b - 1) * 10))/api/snapshot"; echo; } | tr '{' '\n' |
       sed -n "s/^\"product_id\":\([0-9]*\),\"qty_on_hand\":\([0-9]*\).*/$b:\1:\2/p"
   done | sort -t: -k1,1n -k2,2n)
-  [ "$(echo "$cells" | grep -c .)" -eq 60 ] || { echo none; return; }
+  # Đủ 3 chi nhánh trả lời, cùng số ô (vòng 9: trụ sở thêm mặt hàng thì không còn cố định 60 ô)
+  n1=$(echo "$cells" | grep -c '^1:'); n2=$(echo "$cells" | grep -c '^2:'); n3=$(echo "$cells" | grep -c '^3:')
+  [ "$n1" -gt 0 ] && [ "$n1" -eq "$n2" ] && [ "$n1" -eq "$n3" ] || { echo none; return; }
   printf '%s' "$(echo "$cells" | paste -sd, -)" | md5sum | cut -c1-8
 }
 fp_replica() { curl -s -m 3 "http://localhost:$(rport "$1")/api/digest" | sed -n 's/.*"fingerprint":"\([0-9a-f]*\)".*/\1/p'; }

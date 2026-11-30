@@ -210,7 +210,7 @@ docker compose exec branch_api sh tre.sh on 300 100.64.0.1
 # bỏ:                ... sh tre.sh off
 ```
 
-## 5. Kịch bản K1–K15
+## 5. Kịch bản K1–K17
 
 Từ vòng 4 hai màn hình được làm lại theo thao tác nghiệp vụ. Dashboard trụ sở có thanh bên
 (menu, bản sao đang trả lời, trạng thái đồng bộ tóm tắt) và bốn tab; tab đang mở nằm trong địa chỉ
@@ -269,6 +269,8 @@ Bảng tóm tắt: **kịch bản nào chứng minh tính chất gì, nhìn ở 
 | K12 | Truy vết sự kiện | Tab Sự kiện, bấm một sự kiện | Khung truy vết bên phải | Mốc chi nhánh ghi, broker ghi (phân hoạch, offset, timestamp Kafka), relay đánh dấu đã gửi, từng bản sao nhận qua Redpanda hay được vá bằng gossip/đối soát |
 | K13 | Mất cổng vào, client tự chuyển | Mở dashboard và POS qua cổng A, giết hoặc treo nginx A | Ô "Cổng vào" ở thanh bên; dòng "cập nhật" ở đầu trang; thông báo dưới phiếu POS | Trang tự chuyển sang cổng B, vẫn làm mới; lượt bán dở gửi lại qua cổng B không trừ hai lần |
 | K15 | Chi nhánh sập vẫn bán (ghi hộ) | Dừng `branch_api`, `branch_db` của B; bán 5 đơn ở POS qua cổng vào; bật lại | POS `localhost/cn2/` (dải trạng thái, dải đỏ "bị từ chối"); bảng chi nhánh (cột Ghi hộ), dải sự cố | POS "chờ" → "Đang ghi hộ qua trung tâm (bản sao A)"; bật lại: "Chi nhánh đang phục hồi", rồi bán tại chỗ; cột Ghi hộ "chờ 5" → "đã áp 5"; 3 dấu vân tay khớp. Biến thể: lượt vượt tồn thật thành REJECTED |
+| K16 | Danh mục, giá phát từ trụ sở (một nguồn ghi) | Tab Danh mục: thêm mã 21, đổi giá mã 2; bán ở CN2 | POS 3 chi nhánh (cột Giá, "Danh mục phiên bản N"); Tổng quan ô "Doanh thu hôm nay", cột Doanh thu, Danh mục | Trong dưới 1 giây cả 3 quầy có mã 21 và giá mới; phiếu tính tổng tiền theo giá mới; doanh thu CN2 tăng đúng số; 3 dấu vân tay khớp |
+| K17 | Chi nhánh mất mạng bán bằng danh mục cũ, tự cập nhật | `make cut N=b`, đổi giá mã 2, bán ở `:8011`; `make heal N=b` | POS `:8011` (giá, P-12); bảng chi nhánh cột Danh mục; `event_log.unit_price` | CN2 bán giá cũ, "CN2 mất liên lạc" kéo theo "dùng danh mục cũ"; heal thì CN2 lên phiên bản mới trong ~10 giây; doanh thu giữ giá cũ cho lượt lúc mất mạng |
 | K14 | Chậm hay chết, kết luận theo đa số | Pause rồi kill `branch_api` của B; biến thể chỉ cắt CN2 → bản sao A | Bảng chi nhánh (Tổng quan), dải sự cố; tab Hệ thống, bảng kỹ thuật chi nhánh cột "Góc nhìn từng bản sao", "Kết luận (đa số)" | Cả hai ca đi Nghi ngờ rồi Mất liên lạc; biến thể: góc nhìn A "mất", kết luận vẫn "sống" |
 
 Trên sơ đồ đồng bộ khi chạy lại K1–K9 (22/11/2026, 3 node một máy, `make local-reset` sau vòng 4). Đã kiểm trên
@@ -342,6 +344,9 @@ Quy ước:
 | D-21 | `/cn<N>/api/status` có `db`, CSDL đang nối là primary và không có standby `streaming` (vòng 7) | 2 lần làm mới | async: vàng; sync: **đỏ** | async: "CSDL CN2 không có standby: mất primary lúc này là mất dữ liệu"; sync: "CSDL CN2 chạy đồng bộ mà không có standby: lượt bán đang treo (make sync-mode N=b MODE=async)" · ~trang thấy | — | standby `streaming` lại | không | K10a (sau promote, trước rejoin), K10b |
 | D-22 | Có bản sao có `last_dead_letter_at` trong 5 phút gần nhất (vòng 8; `digest` mọi bản sao, mở thẳng: của bản sao đó) | 5 phút | vàng | "Bản sao A, B, C bỏ qua n thông điệp hỏng trên Redpanda (dead_letter)" (một dòng cho mọi bản sao, n = số lớn nhất) · `last_dead_letter_at` sớm nhất trong các bản sao còn trong 5 phút | — | 5 phút sau thông điệp hỏng mới nhất (tổng số vẫn ở tab Hệ thống) | có | bơm thông điệp hỏng bằng `rpk topic produce` (mục "Thông điệp hỏng") |
 
+| D-23 | Phiên bản danh mục chi nhánh theo heartbeat (`nodes[].catalog_version`) thấp hơn phiên bản mới nhất trang biết (lớn nhất của bản sao đang trả lời và digest mọi bản sao) (vòng 9) | liên tục 30 giây (heartbeat 5 giây một lần: vừa đổi danh mục thì vài giây đầu là bình thường) | vàng | "CN2 dùng danh mục cũ (phiên bản 2, mới nhất 3)" · ~trang thấy | — | chi nhánh báo phiên bản mới | có | K17 (gộp dưới D-09 "CN2 mất liên lạc") |
+| D-24 | Consumer danh mục của bản sao X (`digest.catalog.failing_since`) không đọc được topic `catalog` từ 15 giây (vòng 9) | 15 giây (`BROKER_ALERT_S`) | vàng | "Bản sao X không đọc được topic catalog (danh mục), đang dùng phiên bản N" · `failing_since` | — (là hệ quả của D-03, D-02) | đọc lại được | có | K7b, K9 (gộp dưới D-02), K3 mở thẳng `:8010` |
+
 **POS.** Dải trạng thái `#link` dưới tên chi nhánh thành danh sách cảnh báo (thay cho `#link` và `#note` cũ), xếp
 như dashboard; không có cảnh báo thì như cũ ("Mọi lượt bán đã gửi lên trung tâm" / "Đang gửi n sự kiện"). POS không
 có nhật ký.
@@ -359,6 +364,7 @@ có nhật ký.
 | P-09 | Dò cổng vào lỗi (như D-18; chuyển cổng vì chi nhánh treo, cổng vẫn trả lời thì không báo, đo ở K14) | vàng | "Cổng vào localhost không trả lời, đang dùng localhost:8012" · lần lỗi đầu | — | dò lại được | không | K13 |
 | P-10 | Mở thẳng chi nhánh mà không đọc được dữ liệu của chính nó | đỏ | "Không đọc được dữ liệu của chính chi nhánh …" · ~trang thấy | — | đọc lại được | chỉ mở thẳng | dừng `branch_db` khi mở `:8011` |
 | P-11 | `status.db`: primary không có standby `streaming` (vòng 7) | async: vàng; sync: đỏ | như D-21 ("CSDL chi nhánh không có standby …" / "… lượt bán đang treo …") · ~trang thấy | — | standby `streaming` lại | có | K10a, K10b |
+| P-12 | `status.catalog.failing_since` cũ hơn 15 giây: consumer danh mục của chi nhánh không đọc được topic `catalog` (vòng 9) | vàng | "Danh mục chưa cập nhật được từ trụ sở (không đọc được topic catalog); đang bán theo danh mục phiên bản N" · `failing_since` | gộp vào P-01 khi relay cũng lỗi ("Kéo theo: danh mục chưa cập nhật được …") | đọc lại được | có | K17, K7b |
 
 Kịch bản không phải lỗi nên **không** có cảnh báo nào: K1, K2, K5 (trễ, không mất gói), K6, K12. Thời gian hiện, tắt đo
 được ghi ở `docs/tests.md`.
@@ -378,6 +384,7 @@ giây tính từ lúc gây lỗi, đo 27/11/2026, 3 node một máy):
 | K14 | Pause: "CN2 nghi ngờ" (12), đỏ "CN2 mất liên lạc (2/3 bản sao)" (20); unpause: "CN2 đang phục hồi". Kill: nghi ngờ (8), mất liên lạc (12). Biến thể: "Bản sao A không nhận heartbeat CN2 (1/3 góc nhìn, kết luận vẫn sống)" (18) | POS qua cổng: đỏ "Không gọi được chi nhánh … Chưa ghi hộ" (4), "Đang ghi hộ qua trung tâm" (12); biến thể: "Bản sao máy A mất liên lạc" (3) | 5–10 giây sau `unpause`, `start`, `tre.sh off` |
 | K15 | "CN2 nghi ngờ" (8), đỏ "CN2 mất liên lạc" kéo theo "5 lượt ghi hộ chờ áp" (19) | POS: đỏ "Không gọi được chi nhánh" (3), "Đang ghi hộ qua trung tâm (bản sao A): 5 lượt chờ" (18) | ~9 giây sau `start`; RECOVERING dưới 2 giây nên có lần không kịp hiện "đang phục hồi" |
 | K10a, K10b | Mất primary CN2: "CN2 nghi ngờ" nếu promote chậm quá ~8 giây (đo: SUSPECT 2 giây, không tới OFFLINE vì promote xong ở giây 10); sau promote, trước rejoin: vàng "CSDL CN2 không có standby: mất primary lúc này là mất dữ liệu" (D-21). Dừng standby ở chế độ đồng bộ: **đỏ** "… chạy đồng bộ mà không có standby: lượt bán đang treo" | POS: P-11 như D-21; lượt bán treo thì "Chưa rõ đã ghi chưa", giữ `request_id` | D-21, P-11 tắt 1–3 giây sau khi standby streaming lại |
+| K17 | "CN2 nghi ngờ", rồi đỏ "CN2 mất liên lạc" kéo theo "CN2 dùng danh mục cũ" (sau 30 giây) | POS `:8011`: "Bản sao máy A, C mất liên lạc", "Danh mục chưa cập nhật được … phiên bản 2" (15 giây), "n sự kiện chưa gửi" | ~10 giây sau `heal` (danh mục), cột Danh mục hết "(cũ)" ở heartbeat kế tiếp |
 | K15 REJECTED | "CN2: 1 sự kiện chờ gửi lên Redpanda (relay không chạy?)" (15 giây sau khi giết relay); sau khi bật lại: đỏ "CN2: 1 lượt ghi hộ bị TỪ CHỐI khi áp lại (mã 11 ×10, tồn thật 2)" | POS: "n sự kiện chưa gửi" (10); đỏ "Lượt ghi hộ bị TỪ CHỐI …" kèm nút **Đã biết** | dashboard: 5 phút sau lượt bị từ chối; POS: khi bấm Đã biết |
 | D-15 | "Bản sao C không liên lạc được"; 60 giây sau khi chi nhánh bật lại: "CN2 phục hồi chưa đủ: chưa gom được ghi hộ từ bản sao C" | POS: "Phục hồi chưa đủ …" | 7 giây sau khi bật `replica_api` C |
 | P-10 | — | POS `:8011` khi dừng `branch_db`: đỏ "Không đọc được dữ liệu của chính chi nhánh" (5) | khi `branch_db` chạy lại |
@@ -892,6 +899,93 @@ REJECTED và hiện ra, không mất lặng lẽ. Cách triệt để là lease 
 không đổi, vẫn 5 dòng; 3 dấu vân tay khớp. Biến thể REJECTED: mã 11 tồn thật 2, ghi hộ 10 thì REJECTED, lượt kèm theo
 (mã 8) vẫn áp; tồn mã 11 vẫn 2. Biến thể hai nơi cùng ghi: POS cổng A ghi hộ sau 15 giây kể từ `cut`; sau `heal`, chi
 nhánh RECOVERING ở giây 4, lượt thừa REJECTED, ONLINE ở giây 8,4; 3 dấu vân tay khớp.
+
+### K16. Danh mục và giá phát từ trụ sở (vòng 9, PT-15)
+
+Mở sẵn: dashboard `http://localhost/#danh-muc`; POS cả ba chi nhánh `localhost:8001`, `:8011`, `:8021` (hoặc qua cổng
+vào `/cn1/`, `/cn2/`, `/cn3/`). Theo dõi bằng lệnh: `curl -s localhost:8011/api/status` (trường `catalog`),
+`curl -s localhost:8000/api/catalog`, Redpanda Console topic `catalog`.
+
+**Làm:**
+1. Tab Danh mục, form "Thêm hoặc sửa mặt hàng": mã 21, "Bánh bao nhân thịt", "cái", giá `15.000`, ngưỡng 10, Đang bán;
+   **Lưu**. Dòng dưới form ghi "Đã gửi mã 21 (phiên bản N, qua bản sao X)".
+2. Bảng Danh mục, mã 2 (mì gói), **Sửa**, giá `4.000` (khuyến mãi), **Lưu**.
+3. POS CN2: Nhập hàng 10 cái mã 21; Bán hàng 2 cái mã 21 và 3 gói mã 2, **Thanh toán**.
+
+**Thấy:**
+- Trong dưới 1 giây (đo: 196–273 ms) cả ba POS có mã 21 (tồn 0, giá 15.000 đ) và mã 2 giá 4.000 đ; đầu trang POS ghi
+  "Danh mục phiên bản 2". Tab Tồn kho có mã 21 ở cả 3 chi nhánh với tồn 0 (biến động INIT 0 đi qua outbox).
+- Phiếu bán hiện "15.000 đ × 2 = 30.000 đ", "4.000 đ × 3 = 12.000 đ", "Tổng tiền: 42.000 đ"; thông báo "Đã bán 2 mặt
+  hàng. Tổng 42.000 đ" (theo giá server ghi).
+- Tổng quan: ô "Doanh thu hôm nay" tăng 42.000 đ ("theo dữ liệu bản sao X đã nhận"); bảng Chi nhánh cột Doanh thu CN2
+  "42.000 đ · 2 lượt", cột Danh mục mọi chi nhánh "v2"; 3 dấu vân tay khớp (nay 63 ô).
+- Hai lần sửa có thể đi qua hai bản sao khác nhau (nginx chia lần lượt) nhưng phiên bản vẫn xếp một hàng (1, 2): topic là
+  nguồn ghi duy nhất.
+
+**Nói:** Danh mục là dữ liệu chủ của trụ sở. Không có "CSDL trụ sở": lệnh sửa vào bản sao nào cũng chỉ được đưa lên
+topic `catalog` (một phân hoạch, compacted, khoá = mã hàng), và **offset do leader Raft cấp chính là phiên bản**, không
+dựa vào đồng hồ. Mọi node (chi nhánh và bản sao) đọc cùng một log, áp khi phiên bản lớn hơn: áp lại, nhận lệch thứ tự
+không đổi kết quả (PT-15, cùng ý nhân bản máy trạng thái ở mục 3.2 của kế hoạch). Lượt bán ghi giá lúc bán vào sổ cái và
+sự kiện, nên đổi giá sau không sửa phiếu cũ và doanh thu cộng đúng giá từng lượt.
+
+Đo ngày 30/11/2026 (3 node một máy, sau `make local-reset`): hai `PUT` qua cổng A được bản sao B, A nhận, phiên bản 1,
+2; POS `:8001`, `:8011`, `:8021` thấy sau 196, 233, 273 ms; bán ở CN2 ra `unit_price` 15.000 và 4.000, doanh thu CN2
+42.000 đ ở cả 3 bản sao, dấu vân tay khớp.
+
+### K17. Chi nhánh mất mạng đúng lúc trụ sở đổi giá (vòng 9, PT-15)
+
+Mở sẵn: POS CN2 **mở thẳng** `localhost:8011` (chế độ một máy: cổng host không đi qua `minigo-wan`, nên quầy vẫn mở được
+khi B bị cut); dashboard `http://localhost/` (cổng A).
+
+**Làm:**
+1. `make cut N=b`.
+2. Dashboard tab Danh mục: đổi giá mã 2 từ 4.000 xuống 3.500, **Lưu** (bản sao A hoặc C nhận; topic còn đa số broker).
+3. POS CN1 bán 1 gói mã 2; POS CN2 bán 2 gói mã 2.
+4. Sau ~20 giây: xem dashboard. Rồi `make heal N=b`; bán thêm 1 gói ở CN2.
+5. Đối chiếu giá từng lượt: `docker exec minigo-a-replica_db-1 psql -U app -d kho -c "SELECT movement_id, qty_delta,
+   unit_price FROM event_log WHERE branch_id = 2 AND move_type = 'SALE' ORDER BY movement_id"`.
+
+**Thấy:**
+- CN1 bán ngay giá 3.500 đ (danh mục phiên bản 3). CN2 vẫn bán **4.000 đ** (phiên bản 2): quầy bán theo danh mục đang
+  có, không gọi mạng trên đường bán (PT-01). Sau 15 giây POS CN2 có cảnh báo vàng P-12 "Danh mục chưa cập nhật được từ
+  trụ sở …; đang bán theo danh mục phiên bản 2".
+- Dashboard: "CN2 mất liên lạc" kéo theo "CN2 dùng danh mục cũ (phiên bản 2, mới nhất 3)"; cột Danh mục CN2 "v2 (cũ)".
+- Sau `heal`: CN2 tự lên phiên bản 3 (đo: 10,1 giây, gồm thời gian nối lại broker), P-12 tắt; lượt bán sau đó 3.500 đ.
+- `event_log`: hai lượt lúc mất mạng `unit_price` = 4000, lượt sau heal 3500. Doanh thu CN2 ở cả 3 bản sao bằng nhau
+  và cộng đúng 4.000 cho hai lượt lúc mất mạng; 3 dấu vân tay khớp.
+
+**Nói:** Chi nhánh là edge: mất mạng vẫn bán bằng danh mục cũ (chọn sẵn sàng, như tồn kho), và lượt bán mang giá nó
+thật sự thu của khách. Có mạng lại thì consumer đọc tiếp từ phiên bản trong CSDL của chính nó, không cần ai làm tay.
+Dashboard biết chi nhánh nào đang dùng danh mục cũ nhờ phiên bản đi kèm heartbeat. Đổi lại: ngay lúc đổi giá, các chi
+nhánh có thể bán khác giá nhau vài giây (mất mạng thì lâu hơn), giống hệt cửa hàng thật nhận bảng giá muộn.
+
+Đo ngày 30/11/2026 (3 node một máy): `cut` B; `PUT` giá 3.500 do bản sao C nhận (phiên bản 3) sau 2 giây; CN1 bán
+3.500; CN2 bán 2 lượt 4.000 (danh mục 2, `failing_since` sau 5 giây); dashboard A thấy CN2 OFFLINE, phiên bản 2, mới
+nhất 3; `heal`: CN2 phiên bản 3 sau 10,1 giây, lượt sau đó 3.500; 3 bản sao cùng doanh thu CN2, dấu vân tay khớp.
+
+### Một ngày ở MiniGo (kịch bản tổng hợp, vòng 9)
+
+Ghép các kịch bản thành một ngày làm việc của chuỗi, để kể khi bảo vệ. Phần trưa để cho vòng 10 (điều chuyển hàng).
+
+**Sáng: trụ sở phát danh mục và giá (K16).** Trước giờ mở cửa, quản lý mở tab Danh mục: thêm mặt hàng mới, đặt giá
+khuyến mãi cho mì gói, ngừng bán một mã hết mùa. Ba quầy thấy trong dưới một giây ("Danh mục phiên bản N" ở đầu trang
+POS); mã ngừng bán xám đi, nút Thêm bị khoá ở chế độ Bán (vẫn nhập được). Nói: một nguồn ghi (topic), phiên bản là offset,
+mọi node áp lũy đẳng (PT-15).
+
+**Trưa: điều chuyển hàng giữa chi nhánh.** Vòng 10 (chưa làm).
+
+**Chiều: sự cố mạng ở Hà Đông (K3, K4; biến thể K17).** `make cut N=b`: quầy CN2 vẫn bán, tồn và doanh thu của các lượt đó
+nằm chờ trong outbox; nếu trụ sở đổi giá lúc này thì CN2 bán giá cũ (K17). `make heal N=b`: outbox gửi bù, danh mục tự cập
+nhật, 3 dấu vân tay khớp mà không ai làm tay.
+
+**Tối: chốt ngày.** Dashboard tab Tổng quan:
+- Ô "Doanh thu hôm nay": tổng toàn chuỗi và số lượt bán, ghi rõ "theo dữ liệu bản sao X đã nhận"; bảng Chi nhánh cột
+  Doanh thu theo từng chi nhánh (giá lúc bán, nên lượt bán giá cũ lúc mất mạng vẫn tính đúng giá đã thu).
+- Cột Danh mục: chi nhánh nào còn dùng danh mục cũ ("v2 (cũ)", cảnh báo D-23 nếu kéo dài quá 30 giây).
+- Tab Hệ thống, thẻ "Nhật ký sự cố": các sự cố trong ngày (chi nhánh mất liên lạc lúc chiều, bắt đầu, kết thúc, kéo
+  dài), xem lại được sau khi lỗi đã qua.
+- Nói: doanh thu là số nhất quán cuối (eventual) như tồn kho; chi nhánh chưa gửi lên được thì doanh thu của nó vào sau;
+  bản sao lỡ sự kiện (K8) có thể thấp hơn (giới hạn ở `docs/spec.md` mục 6).
 
 ### Thông điệp hỏng trên Redpanda (dead letter, vòng 8, PT-06)
 

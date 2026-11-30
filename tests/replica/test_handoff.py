@@ -7,7 +7,7 @@ heartbeat cũ 20 giây là OFFLINE, 10 giây SUSPECT, 0 giây ONLINE.
 import time
 
 import pytest
-from fixtures import count, handoff_rows, node, replica_cell, snapshot_cell
+from fixtures import count, handoff_rows, node, replica_cell, set_product, snapshot_cell
 
 
 def offline(branch_id: int = 2) -> None:
@@ -134,7 +134,7 @@ def test_pull_lists_pending_in_order_with_accepting_counts_stock(replica_client)
     assert (g["node"], g["branch_id"], g["accepting"]) == ("T", 2, True)
     assert [i["request_id"] for i in g["pending"]] == ["r1", "r2"]
     assert g["pending"][0]["handoff_id"] < g["pending"][1]["handoff_id"]
-    assert set(g["pending"][0]) == {"handoff_id", "request_id", "product_id", "qty"}
+    assert set(g["pending"][0]) == {"handoff_id", "request_id", "product_id", "qty", "unit_price"}
     assert g["counts"] == {"pending": 2, "applied": 0, "rejected": 0}
     stock = {s["product_id"]: s for s in g["stock"]}
     assert {p: s["qty_on_hand"] for p, s in stock.items()} == {1: 8, 2: 3}  # chỉ chi nhánh 2
@@ -227,3 +227,34 @@ def test_digest_counts_handoffs_by_branch(replica_client):
     d = replica_client.get("/api/digest").json()
 
     assert d["handoff"] == {"2": {"pending": 1, "applied": 1, "rejected": 0}}
+
+
+# ---------------------------------------------------------------------------
+# Giá lúc ghi hộ, mặt hàng ngừng bán (vòng 9, PT-15)
+# ---------------------------------------------------------------------------
+def test_handoff_stores_price_of_this_replica_at_receipt(replica_client):
+    """PT-15, PT-14: lượt ghi hộ chốt giá trong danh mục của bản sao lúc nhận; đổi giá sau không đổi lượt đã nhận."""
+    offline()
+    replica_cell(2, 1, 10)
+
+    r = sale(replica_client, "r1", qty=2)
+    set_product(1, price=9000)
+    g = pull(replica_client)
+
+    assert r.json()["unit_price"] == 8000
+    assert g["pending"][0]["unit_price"] == 8000
+    stock = {s["product_id"]: s for s in g["stock"]}
+    assert (stock[1]["price"], stock[1]["active"]) == (9000, True)
+
+
+def test_handoff_of_discontinued_product_is_rejected(replica_client):
+    """PT-15: mặt hàng đã ngừng bán trong danh mục của bản sao thì không ghi hộ: 409 product_discontinued, không lưu."""
+    offline()
+    replica_cell(2, 1, 10)
+    set_product(1, active=False)
+
+    r = sale(replica_client, "r1")
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"error": "product_discontinued"}
+    assert count("handoff") == 0

@@ -9,6 +9,9 @@
   image. Healthcheck chỉ hỏi broker đó (`/v1/status/ready`), không hỏi cả cụm.
   Build context của image Python là gốc repo (`api/Dockerfile` cần `common/`, `web/`, `scripts/`).
   Cổng host đọc từ `BRANCH_PORT`, `REPLICA_PORT`, `NGINX_PORT` (mặc định 8001, 8000, 80).
+- Vòng 9: `topic-init` tạo thêm topic `catalog` (`-p 1`, `cleanup.policy=compact`, `write.caching=false`);
+  `branch_api`, `replica_api` có `KAFKA_BROKERS` (consumer danh mục; bản sao còn đưa thay đổi danh mục lên topic). Nginx
+  cho phép CORS `PUT` (sửa danh mục khi trang đã chuyển cổng). `make config` kiểm cả ba ý.
 - `env/may-a.env`, `may-b.env`, `may-c.env`: mẫu `.env` cho từng máy thật, chép thành `.env` ở gốc repo. Có dòng
   `COMPOSE_FILE=infra/compose.yml` nên `docker compose ...` gõ ở gốc repo chạy được không cần `-f`.
   Khối `BROKER_SEEDS`, `KAFKA_BROKERS`, `REPLICA_A/B/C`, `BRANCH_A/B/C`, `GATEWAYS` phải GIỐNG NHAU ở mọi file;

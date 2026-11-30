@@ -8,7 +8,7 @@ import time
 import httpx
 
 from common.config import BRANCH_ID, BRANCH_NAME, BRANCH_URL, HEARTBEAT_EVERY_S, REPLICAS
-from services.branch import outbox_backlog, recovery
+from services.branch import catalog_version, outbox_backlog, recovery
 
 # Trạng thái đường nối tới từng bản sao, hiện lên màn hình POS (GET /api/status).
 links = {name: {"name": name, "url": url, "ok": False, "rtt_ms": None,
@@ -37,6 +37,8 @@ def heartbeat_loop(name: str, url: str) -> None:
                     "branch_url": BRANCH_URL,
                     # Đang RECOVERING: áp ghi hộ, chưa nhận bán (vòng 6); dashboard hiện "Đang phục hồi"
                     "recovering": recovery["state"] == "RECOVERING",
+                    # Phiên bản danh mục đang dùng (vòng 9): dashboard báo chi nhánh dùng danh mục cũ (D-23)
+                    "catalog_version": catalog_version(),
                 },
             ).raise_for_status()
             # RTT = thời gian một vòng đi và về của heartbeat. Bật Clumsy / tc

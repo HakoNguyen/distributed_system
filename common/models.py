@@ -28,6 +28,8 @@ class Heartbeat(BaseModel):
     branch_url: str | None = Field(default=None, pattern=r"^https?://\S+$", max_length=200)
     # Chi nhánh đang RECOVERING: chưa nhận bán, đang áp ghi hộ (vòng 6). Không đổi ONLINE/SUSPECT/OFFLINE.
     recovering: bool = False
+    # Phiên bản danh mục chi nhánh đang dùng = max(product.version) (vòng 9); dashboard báo chi nhánh dùng danh mục cũ
+    catalog_version: int | None = Field(default=None, ge=0)
 
 
 class MovementEvent(BaseModel):
@@ -39,6 +41,8 @@ class MovementEvent(BaseModel):
     qty_delta: int
     qty_after: int = Field(ge=0)
     node_time: datetime
+    # Giá lúc bán (vòng 9, PT-15), đồng; chỉ SALE có, INIT/RECEIPT là null
+    unit_price: int | None = Field(default=None, ge=0, strict=True)
 
 
 class SnapshotCell(BaseModel):
@@ -72,6 +76,8 @@ class HandoffItem(BaseModel):
     request_id: str = Field(min_length=1, max_length=100)
     product_id: int
     qty: int = Field(gt=0, le=1000)
+    # Giá bản sao chốt lúc nhận (vòng 9, PT-15): chi nhánh áp đúng giá này, không lấy giá hiện tại của mình
+    unit_price: int = Field(ge=0, strict=True)
 
 
 class HandoffResult(BaseModel):
@@ -86,3 +92,19 @@ class HandoffAck(BaseModel):
     """Body của POST /api/handoff/ack."""
     branch_id: int
     results: list[HandoffResult]
+
+
+class CatalogChange(BaseModel):
+    """Body của PUT /api/catalog/{product_id} (vòng 9, PT-15): trạng thái ĐẦY ĐỦ của một mặt hàng, không phải phần thay
+    đổi, để topic compacted chỉ cần giữ bản ghi mới nhất của từng mã. Tiền là số nguyên (đồng): strict, không nhận 1.5."""
+    name: str = Field(min_length=1, max_length=100)
+    unit: str = Field(min_length=1, max_length=20)
+    price: int = Field(ge=0, le=100_000_000, strict=True)
+    reorder_point: int = Field(ge=0, le=100_000, strict=True)
+    active: bool = True
+
+
+class CatalogRecord(CatalogChange):
+    """Giá trị một thông điệp trên topic `catalog` (khoá = mã hàng). Phiên bản = offset + 1, không nằm trong JSON.
+    Dữ liệu đọc từ Redpanda: kiểm trước khi áp."""
+    product_id: int = Field(gt=0)

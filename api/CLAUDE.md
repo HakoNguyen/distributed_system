@@ -23,6 +23,16 @@ Một image, bốn tiến trình (`infra/compose.yml`). Mục cần đọc: `doc
   nhất: `merge_cells`. Trạng thái chi nhánh: `branch_state`, `majority_state` (PT-13).
 - `common/db.py`: pool có `check=ConnectionPool.check_connection` (vòng 7): kết nối tới primary cũ đã chết bị thay
   lúc lấy ra. relay, sink chạm `/tmp/alive` mỗi lượt vòng lặp cho healthcheck (`infra/compose.yml`).
+- Vòng 9 (danh mục, giá, PT-15): `workers/catalog.py` là luồng nền trong CẢ `branch_api` và `replica_api` (`catalog_loop`:
+  `assign` phân hoạch 0 của topic `catalog` từ offset `max(product.version)` trong CSDL, không commit offset; mỗi thông
+  điệp gọi `services.<role>.apply_catalog(record, offset + 1)`; lỗi CSDL thì đọc lại từ phiên bản trong CSDL; `state`
+  mỗi 5 giây theo watermark) và chứa `send` (producer, `acks=all`) mà `PUT /api/catalog/{id}` gọi qua
+  `replica.publish_catalog(product_id, change, send)` (không ghi CSDL; broker lỗi thì 503 `catalog_unavailable`).
+  `services/branch.py`: `apply_catalog` (mặt hàng mới: tồn 0 + INIT qua outbox), `catalog_version`; `_change_stock` đọc
+  `price`, `active` trong cùng transaction (409 `product_discontinued`), ghi `unit_price`; ghi hộ áp lại truyền
+  `unit_price` của lượt ghi hộ vào `change_stock`. `services/replica.py`: `apply_catalog`, `catalog_version(conn)`,
+  `query_catalog`, `query_revenue` (từ `event_log`, ngày theo `node_time` ở `REVENUE_TZ`); `store_handoff` chốt giá theo
+  `product` của bản sao. Router ghép `catalog.status(version)` vào `/api/status` (chi nhánh) và digest (bản sao).
 - Trong container, `api/` nằm ở `/app`, cạnh `common/`, `web/`, `tre.sh`. Import theo dạng
   `from common.config import ...`, `from services import branch`.
 

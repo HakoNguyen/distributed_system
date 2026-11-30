@@ -24,7 +24,10 @@ CREATE TABLE stock_movement (
     qty_delta   INT         NOT NULL,   -- âm khi bán, dương khi nhập
     qty_after   INT         NOT NULL,   -- tồn ngay sau biến động này
     request_id  TEXT        UNIQUE,     -- mã yêu cầu từ client: gửi lại không bị trừ hai lần
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()  -- giờ theo đồng hồ CỦA NODE NÀY
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),  -- giờ theo đồng hồ CỦA NODE NÀY
+    -- Giá bán TẠI THỜI ĐIỂM BÁN (vòng 9, PT-15), đồng; chỉ SALE có. Đổi giá sau không sửa dòng này.
+    unit_price  INT         CHECK (unit_price >= 0),
+    CHECK ((move_type = 'SALE') = (unit_price IS NOT NULL))
 );
 
 -- Outbox = hộp thư đi. Được ghi CÙNG transaction với nghiệp vụ; sau đó

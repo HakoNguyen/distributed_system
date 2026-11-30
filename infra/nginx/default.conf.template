@@ -53,7 +53,7 @@ server {
     # xác thực nên cho mọi origin; production thì liệt kê đúng các origin (docs/spec.md mục 6).
     # Không location nào được tự đặt add_header, nếu không các dòng này bị bỏ ở location đó.
     add_header Access-Control-Allow-Origin  * always;
-    add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+    add_header Access-Control-Allow-Methods "GET, POST, PUT, OPTIONS" always;   # PUT: sửa danh mục (vòng 9)
     add_header Access-Control-Allow-Headers "Content-Type" always;
     # POS gửi JSON nên trình duyệt hỏi trước bằng OPTIONS
     if ($request_method = OPTIONS) { return 204; }

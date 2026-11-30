@@ -15,7 +15,7 @@ from common.config import BRANCH_ID, NODE_NAME, ROLE
 from common.db import open_pool, pool
 from routers import branch, replica
 from services.branch import seed_if_empty
-from workers import gossip, heartbeat, recovery
+from workers import catalog, gossip, heartbeat, recovery
 
 
 @asynccontextmanager
@@ -27,6 +27,7 @@ async def lifespan(app: FastAPI):
         recovery.start()  # vòng 6: khởi động ở RECOVERING, kéo và áp ghi hộ rồi mới nhận bán
     else:
         gossip.start()
+    catalog.start()  # vòng 9: mọi node áp danh mục từ topic catalog (sau seed_if_empty: mã mới mới có INIT riêng)
     yield
     pool.close()
 

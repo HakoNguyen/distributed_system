@@ -12,6 +12,11 @@ DATABASE_URL = os.environ["DATABASE_URL"]
 # Topic do service topic-init tạo (infra/compose.yml), relay và sink không tự tạo.
 KAFKA_BROKERS = os.environ.get("KAFKA_BROKERS", "")
 TOPIC = "inventory.movement"
+# Danh mục và giá (vòng 9, PT-15): topic compacted, MỘT phân hoạch (mọi thay đổi xếp một hàng), khoá = mã hàng.
+# Phiên bản của một bản ghi = offset + 1 (leader Raft cấp, không dùng đồng hồ); 0 = danh mục nền db/product.sql.
+CATALOG_TOPIC = "catalog"
+# Doanh thu "trong ngày" gom theo ngày của node_time (giờ chi nhánh ghi lượt bán) ở múi giờ này. Chỉ để gom nhóm.
+REVENUE_TZ = "Asia/Ho_Chi_Minh"
 
 
 def _parse_replicas(raw: str) -> list[tuple[str, str]]:

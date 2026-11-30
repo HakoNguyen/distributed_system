@@ -43,13 +43,14 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   chưa đủ đa số". `alive` (góc nhìn riêng của bản sao đang trả lời) vẫn dùng cho nhãn "số cũ" và sơ đồ.
 - Logic thuần (`compareViews`, `relayEdge`, `sinkEdge`, `brokerState`, `gossipEdge`, `branchState`, `alertsFrom`,
   `sortAlerts`, `trackAlerts`, `gateList`, `nextGate`, `handoffTotals`, `handoffText`; POS `settle`, `match`, `posPrefix`,
-  `apiUrl`, `gateList`, `nextGate`, `switchGate`, `posMode`, `branchFromPrefix`, `posAlerts`, `loadAcked`, `ackRejected`) nhận `now` hoặc
+  `apiUrl`, `gateList`, `nextGate`, `switchGate`, `posMode`, `branchFromPrefix`, `posAlerts`, `loadAcked`, `ackRejected`; vòng 9:
+  dashboard `money`, `parseMoney`, `revenueTotal`, `latestCatalog`, `catalogLag`, POS `money`, `canSell`, `ticketTotal`) nhận `now` hoặc
   dữ liệu làm tham số, kiểm bằng `?selftest=1` (chạy tay trong trình duyệt, không nằm trong `make check`). Thêm logic
   thì thêm `check(...)`.
 - Màu và font đặt bằng biến CSS ở `:root`.
 - Màn hình hẹp: cột grid chứa bảng phải là `minmax(0, 1fr)` (không dùng `1fr` trần), bảng rộng cuộn trong
   `.table-wrap`; nếu không, bảng `white-space: nowrap` kéo cả trang tràn ngang. Kiểm ở cỡ 375px.
-- Cảnh báo (vòng 6b, danh mục D-01..D-22, P-01..P-11 ở `docs/demo.md` mục 5): dashboard `alertsFrom(input, now)` tính
+- Cảnh báo (vòng 6b, danh mục D-01..D-24, P-01..P-12 ở `docs/demo.md` mục 5): dashboard `alertsFrom(input, now)` tính
   cảnh báo gốc từ overview, digest mọi bản sao, `/cn<N>/api/status`, dò cổng; mỗi sự cố một id cố định, hệ quả (`parent`)
   gộp vào "kéo theo"; `trackAlerts(state, alerts, now)` chống nháy (`ALERT_CONFIRM`), mốc "từ" (server, hoặc "~" trang
   thấy), `hold`/`ttl`, nhật ký sự cố (`localStorage` `minigo.incidents`, thẻ "Nhật ký sự cố" ở tab Hệ thống). Dải
@@ -62,6 +63,14 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   ở thẻ đồng bộ tab Hệ thống.
 - Tab Sự kiện xếp theo lúc bản sao nhận (`received_at`), nên cột giờ cũng là lúc nhận, kèm ngày khi không phải hôm
   nay; giờ chi nhánh ghi nằm ở tooltip và truy vết.
+- Danh mục và giá (vòng 9, PT-15): POS cột Giá, nhãn "Ngừng bán" (nút Thêm khoá ở chế độ Bán, `canSell`), mỗi dòng phiếu
+  "giá × số lượng", "Tổng tiền" (`ticketTotal`, tiền là số nguyên, `money`), thông báo sau thanh toán theo `unit_price`
+  server trả, "Danh mục phiên bản N" ở đầu trang (`#catver`), cảnh báo P-12 (gộp vào P-01 khi relay cũng lỗi). Dashboard:
+  tab `#danh-muc` (form thêm/sửa, bảng danh mục, nút Sửa / Ngừng bán / Bán lại; `PUT api/catalog/{id}` qua `putJSON`,
+  cùng cơ chế cổng `url()`; `parseMoney` nhận "15.000"); ô `#kpi-revenue` "Doanh thu hôm nay" ghi "theo dữ liệu bản sao X
+  đã nhận" (`revenueTotal`); bảng chi nhánh thêm cột Doanh thu hôm nay, Danh mục ("v2 (cũ)"); phiên bản mới nhất
+  `latestCatalog` (bản sao đang trả lời và mọi digest), chi nhánh cũ `catalogLag`; cảnh báo D-23 (gộp vào `branch:N`),
+  D-24 (gộp vào `sink-lost:X`). Tồn kho gắn nhãn "Ngừng bán".
 - `routers/*.py` trả trang với `Cache-Control: no-cache`: build lại image là trình duyệt thấy giao diện mới.
 
 Quy tắc chung xem CLAUDE.md ở gốc repo.

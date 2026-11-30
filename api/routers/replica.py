@@ -5,13 +5,14 @@ bản sao nào phục vụ; mỗi phản hồi vẫn ghi "served_by" để lúc 
 """
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Path as PathParam
 from fastapi.responses import FileResponse
 
 from common.config import NODE_NAME
 from common.db import pool
-from common.models import HandoffAck, HandoffSale, Heartbeat
+from common.models import CatalogChange, HandoffAck, HandoffSale, Heartbeat
 from services import replica
+from workers import catalog
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 
@@ -42,19 +43,36 @@ def overview():
     """Mọi thứ dashboard cần, lấy trong MỘT lần gọi, để mỗi lần làm mới chỉ do
     đúng một bản sao trả lời (không trộn số của hai bản sao)."""
     with pool.connection() as conn:
+        version = replica.catalog_version(conn)
         return {
             "served_by": NODE_NAME,
             "nodes": replica.query_nodes(conn),
             "inventory": replica.query_inventory(conn),
             "events": replica.query_events(conn),
-            "digest": replica.query_digest(conn),
+            "digest": replica.query_digest(conn) | {"catalog": catalog.status(version)},
+            # Vòng 9: danh mục, phiên bản của bản sao này, doanh thu trong ngày theo chi nhánh (từ event_log của nó)
+            "catalog": replica.query_catalog(conn),
+            "catalog_version": version,
+            "revenue": replica.query_revenue(conn),
         }
 
 
 @router.get("/api/digest")
 def digest():
     with pool.connection() as conn:
-        return replica.query_digest(conn)
+        return replica.query_digest(conn) | {"catalog": catalog.status(replica.catalog_version(conn))}
+
+
+@router.put("/api/catalog/{product_id}")
+def put_catalog(req: CatalogChange, product_id: int = PathParam(gt=0)):
+    """Trụ sở thêm hoặc sửa một mặt hàng (vòng 9, PT-15): đưa lên topic catalog, trả phiên bản. Không ghi CSDL."""
+    return replica.publish_catalog(product_id, req, catalog.send)
+
+
+@router.get("/api/catalog")
+def get_catalog():
+    with pool.connection() as conn:
+        return replica.query_catalog(conn)
 
 
 @router.get("/api/snapshot")

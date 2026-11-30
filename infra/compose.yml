@@ -112,6 +112,8 @@ services:
       REPLICA_URLS: ${REPLICA_URLS:?Chưa đặt REPLICA_URLS trong .env}
       # Địa chỉ POS của chi nhánh này nhìn từ máy khác; gửi kèm heartbeat để bản sao đối soát
       BRANCH_URL: ${BRANCH_URL:?Chưa đặt BRANCH_URL trong .env}
+      # Vòng 9: luồng nền đọc topic catalog (danh mục, giá); không nằm trên đường bán hàng
+      KAFKA_BROKERS: ${KAFKA_BROKERS:?Chưa đặt KAFKA_BROKERS trong .env}
     ports:
       - "${BRANCH_PORT:-8001}:8000"
     cap_add: [NET_ADMIN]   # cho phép dùng `tc` để giả lập độ trễ (scripts/tre.sh)
@@ -166,6 +168,8 @@ services:
       NODE_NAME: ${NODE_NAME:?Chưa đặt NODE_NAME trong .env}
       DATABASE_URL: postgresql://app:${DB_PASSWORD}@replica_db:5432/kho
       REPLICA_URLS: ${REPLICA_URLS:?Chưa đặt REPLICA_URLS trong .env}
+      # Vòng 9: đưa thay đổi danh mục lên topic catalog (PUT /api/catalog/{id}) và đọc lại để áp
+      KAFKA_BROKERS: ${KAFKA_BROKERS:?Chưa đặt KAFKA_BROKERS trong .env}
     ports:
       - "${REPLICA_PORT:-8000}:8000"
     depends_on:
@@ -261,6 +265,13 @@ services:
         # Điều kiện dừng là grep (sau `;`): topic đã có thì rpk trả mã lỗi nhưng in TOPIC_ALREADY_EXISTS, vẫn là xong
         until out=$$(rpk topic create inventory.movement -p 3 -r $$rf -c write.caching=false -c message.timestamp.type=LogAppendTime -X brokers=$$KAFKA_BROKERS 2>&1);
               echo "$$out" | grep -qE 'inventory.movement +(OK|TOPIC_ALREADY_EXISTS)'; do
+          echo "Chờ cụm broker: $$out"; sleep 3
+        done
+        echo "$$out (RF=$$rf)"
+        # Vòng 9 (PT-15): danh mục, MỘT phân hoạch (phiên bản = offset + 1 xếp một hàng), compacted (giữ bản ghi mới
+        # nhất của từng mã, chi nhánh mới đọc lại từ đầu là có danh mục mới nhất)
+        until out=$$(rpk topic create catalog -p 1 -r $$rf -c cleanup.policy=compact -c write.caching=false -X brokers=$$KAFKA_BROKERS 2>&1);
+              echo "$$out" | grep -qE 'catalog +(OK|TOPIC_ALREADY_EXISTS)'; do
           echo "Chờ cụm broker: $$out"; sleep 3
         done
         echo "$$out (RF=$$rf)"

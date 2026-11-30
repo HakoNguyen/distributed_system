@@ -5,8 +5,8 @@ Mục tiêu trước mắt (đã xong ở vòng 8): xử lý hai câu hỏi củ
 
 ## 1. Tiến độ
 
-**Kế hoạch chính (vòng 0–8) đã xong. Vòng tiếp theo: vòng 9.** Vòng 9, 10 tăng tính ứng dụng thực tế (danh mục và giá do
-trụ sở quản lý, doanh thu, điều chuyển hàng giữa chi nhánh). Còn lại là mục 7 "Để sau" và chạy lại trên 2–3 máy thật.
+**Kế hoạch chính (vòng 0–8) và vòng 9 đã xong. Vòng tiếp theo: vòng 10.** Vòng 9, 10 tăng tính ứng dụng thực tế (danh mục
+và giá do trụ sở quản lý, doanh thu, điều chuyển hàng giữa chi nhánh). Còn lại là mục 7 "Để sau" và chạy lại trên 2–3 máy thật.
 
 | Vòng | Phạm vi | Nhánh | Việc | Quy tắc | Kịch bản | Trạng thái |
 |---|---|---|---|---|---|---|
@@ -21,7 +21,7 @@ trụ sở quản lý, doanh thu, điều chuyển hàng giữa chi nhánh). Cò
 | 6b | `web`, `replica`, `branch` | `web/failure-alerts` | Cảnh báo đủ mọi trường hợp lỗi trên dashboard và POS, nhật ký sự cố, danh mục cảnh báo trong `docs/` | — | K3–K15 hiện đúng cảnh báo | xong, đã merge (PR #10); danh mục D-01..D-20, P-01..P-10 (`docs/demo.md` mục 5); selftest dashboard 78/78, POS 35/35; 131 test (không đổi server); K1–K15 chạy tay trên 3 node một máy, số đo ở `docs/tests.md` |
 | 7 | `infra`, `docs` | `infra/production-local` | Standby đồng bộ cho CSDL chi nhánh; vệ sinh vận hành; giám sát (tuỳ chọn); kiến trúc mục tiêu production trên giấy | PT-12 | K10a, K10b, K10c | xong, đã merge (PR #11); 142 test (131 + 11), `make config` đạt (thêm kiểm vòng 7); selftest dashboard 80/80, POS 40/40; K10a thiếu 0/113 lượt đã báo thành công, K10b sync p50 3,3 ms / async 2,7 ms, K10c đạt; K1–K15 chạy lại trên 3 node một máy (`docs/tests.md`); RAM 1,36 GB lúc nghỉ (28 container); giám sát đã cắt, ghi lên giấy (`docs/spec.md` mục 9) |
 | 8 | `replica`, `scripts`, `docs` | `chore/hardening` | `dead_letter`, `scripts/chaos-check.sh` có đo thời gian gián đoạn, chốt tài liệu | PT-06 | `chaos-check.sh` | xong, đã merge (PR #12); 163 test (142 + 21), `make config` đạt; selftest dashboard 83/83, POS 44/44; `make chaos-check` ĐẠT 9/9, mất 0 lượt đã báo thành công (bảng HA ở `docs/tests.md` mục 4); sink đọc tiếp sau khi có lại broker 14–15 giây (trước: 55–91 giây khi mất broker lâu); ba lỗi còn mở đã sửa, mục 6 gọn thành ba nhóm |
-| 9 | `branch`, `replica`, `infra`, `web` | `feat/catalog-pricing` | Trụ sở quản lý danh mục và giá, phát qua topic compacted `catalog`; lượt bán ghi giá tại thời điểm bán; tổng tiền ở POS, doanh thu theo chi nhánh trên dashboard | PT-15 | K16, K17 | chưa làm |
+| 9 | `branch`, `replica`, `infra`, `web` | `feat/catalog-pricing` | Trụ sở quản lý danh mục và giá, phát qua topic compacted `catalog`; lượt bán ghi giá tại thời điểm bán; tổng tiền ở POS, doanh thu theo chi nhánh trên dashboard | PT-15 | K16, K17 | xong trên nhánh, chờ merge; 205 test (163 + 42), `make config` đạt; selftest dashboard 92/92, POS 51/51; 375px không tràn; K16 đạt (3 POS thấy danh mục mới sau 196–273 ms), K17 đạt (CN2 bán giá cũ lúc cut, tự lên phiên bản mới 10,1 giây sau heal, doanh thu giữ giá cũ); `make chaos-check` 8/9, cut/heal KHÔNG ĐẠT vì quầy gián đoạn 2,7–4,6 giây do RECOVERING sau heal (mục 6.3), mất 0 lượt; ngoài kế hoạch đã duyệt: nginx cho CORS `PUT` |
 | 10 | `branch`, `replica`, `web` | `feat/transfer-saga` | Điều chuyển hàng giữa chi nhánh bằng Saga: gợi ý điều chuyển, xuất, đang đi đường, nhận, huỷ và bù (có thể tách 10a luồng chính, 10b huỷ/quá hạn/giao diện) | PT-16 | K18, K19, K20 | chưa làm |
 
 Xong một vòng thì sửa cột "Trạng thái" ở bảng này, dòng "Vòng tiếp theo" ở trên, và các bảng trạng thái trong
@@ -425,9 +425,19 @@ Lịch sử từng lần kiểm nằm trong git (bản trước vòng 8 của fi
   mất broker dưới ~45 giây, 55–91 giây nếu lâu hơn). Số tồn không phải chờ: đối soát đã làm 3 bản sao khớp từ lúc mất
   broker; chỉ nhật ký sự kiện đến muộn.
 
+- **Danh mục** (vòng 9): sửa cần đa số broker; hai người sửa cùng mặt hàng thì bản ghi sau thắng (không compare-and-set);
+  mất dữ liệu đa số broker thì phải `make local-reset`; compaction không thấy trong lúc demo; doanh thu tính theo dữ liệu
+  bản sao đã nhận (K8 thấp hơn mãi); nginx thử lại `PUT` khi 503 (tối đa ~24 giây). Giải thích ở `docs/spec.md` mục 6.
+
 ### 6.3. Lỗi còn mở
 
-Không còn. Ba lỗi giao cho vòng 8 đã xử lý:
+- **cut/heal của `make chaos-check` không còn "quầy không gián đoạn"** (vòng 9, đo 30/11/2026: 4,0; 2,7; 4,6 giây, 3/3
+  lần; mất 0). Sau `make heal N=b`, bản sao A, C còn kết luận CN2 OFFLINE vài giây nên chi nhánh vào RECOVERING (PT-14,
+  vòng 6) và trả `503 branch_recovering` 2–4 giây. Hành vi này có từ vòng 6 (`docs/spec.md` mục 6, "make heal sau khi đa
+  số đã kết luận OFFLINE"); vòng 8 đạt vì tiến trình bán dừng trước cửa sổ đó. Chưa sửa: hoặc đổi PT-14 (không vào
+  RECOVERING khi chưa có lượt ghi hộ nào), hoặc chaos-check chấp nhận cửa sổ RECOVERING sau `heal` cho cut; cả hai cần duyệt.
+
+Ba lỗi giao cho vòng 8 đã xử lý:
 - (a) `query_nodes` ép `clock_offset_ms` `::int` (đồng hồ chi nhánh lệch quá ~24 ngày thì tràn): đổi sang `bigint`, kèm
   `lag_ms` của `query_events` cùng lỗi (`tests/replica/test_clock_skew.py`).
 - (b) POS chuyển cổng vòng quanh khi chi nhánh bị pause (coi "chi nhánh chậm" là "cổng chết"): POS dò `/lb/gateways.json`

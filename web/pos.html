@@ -68,6 +68,12 @@
   td .unit { color: var(--muted); font-size: .85rem; margin-left: .2rem; }
   td.low { color: var(--alert); font-weight: 600; }
   td.low small { display: block; font-weight: 400; font-size: .75rem; }
+  /* Vòng 9: giá, mặt hàng ngừng bán, tổng tiền */
+  td.price { white-space: nowrap; }
+  tr.off td { color: var(--muted); }
+  .tag-off { display: inline-block; margin-left: .3rem; font-size: .72rem; font-weight: 600; color: var(--alert);
+             border: 1px solid currentColor; border-radius: 6px; padding: 0 .35rem; }
+  #summary .total { display: block; font-size: 1.15rem; margin-top: .2rem; }
   td.act { width: 1%; }
   .add { border: 1px solid var(--rule); background: #fff; border-radius: 7px; padding: .2rem .7rem; font-weight: 600; color: var(--c); white-space: nowrap; }
   .add:hover { border-color: var(--c); }
@@ -114,7 +120,7 @@
 </head>
 <body>
 <header>
-  <div class="who"><h1 id="title">Đang tải…</h1><span class="role">Quầy</span></div>
+  <div class="who"><h1 id="title">Đang tải…</h1><span class="role">Quầy</span><span class="role" id="catver"></span></div>
   <div id="links" aria-label="Độ trễ tới các bản sao trung tâm"></div>
 </header>
 <div id="link" role="status">Đang kiểm tra kết nối tới trung tâm…</div>
@@ -131,7 +137,7 @@
     </div>
     <div class="products">
       <table>
-        <thead><tr><th>Mã</th><th>Mặt hàng</th><th class="num">Tồn</th><th></th></tr></thead>
+        <thead><tr><th>Mã</th><th>Mặt hàng</th><th class="num">Giá</th><th class="num">Tồn</th><th></th></tr></thead>
         <tbody id="products"></tbody>
       </table>
     </div>
@@ -228,6 +234,14 @@ async function post(url, body, prefix = PREFIX) {
   return data;
 }
 
+// Vòng 9 (PT-15): tiền là số nguyên (đồng). Giá hiện ở quầy là giá trong danh mục chi nhánh (hoặc của bản sao khi ghi
+// hộ); lúc thanh toán server dùng giá trong CSDL của nó, phản hồi mang unit_price thật. Hàm thuần: selftest.
+const money = (n) => (n == null ? "–" : `${Number(n).toLocaleString("vi-VN")} đ`);
+const canSell = (p) => !!p && p.active !== false;
+function ticketTotal(lines, list) {
+  return lines.reduce((sum, l) => sum + l.qty * (list.find((p) => p.product_id === l.product_id)?.price ?? 0), 0);
+}
+
 let products = [];             // từ api/inventory
 let mode = "sale";             // "sale" | "receipt"
 let cart = [];                 // [{ product_id, qty, rid, uncertain, msg }]
@@ -298,15 +312,22 @@ async function postHandoff(l) {
 // seen: lúc trang thấy lần đầu cảnh báo không có mốc server (giữ giữa các lần gọi, quên khi cảnh báo hết).
 // ---------------------------------------------------------------------------
 const SEV = { warn: 1, bad: 2 };
+const CATALOG_ALERT_S = 15;   // P-12: như D-24, bỏ qua lỗi ngắn lúc bầu leader
 const hostOf = (g) => g.replace(/^https?:\/\//, "");
 function posAlerts(c, now, seen = {}) {
   const out = [], st = c.st, rc = c.recovery;
   const t = (ts) => (ts ? Date.parse(ts) : null);
   if (st) {
     const fail = st.relay?.failing_since;
+    // P-12 (vòng 9): consumer danh mục không đọc được topic catalog quá 15 giây; gộp vào P-01 khi relay cũng lỗi
+    const cat = st.catalog, catFail = cat?.failing_since && now - t(cat.failing_since) >= CATALOG_ALERT_S * 1000;
+    const catText = `danh mục chưa cập nhật được từ ${catFail ? clock(cat.failing_since) : ""}, đang bán theo phiên bản ${cat?.version}`;
     if (fail) out.push({ id: "relay", s: "bad", since: t(fail), text: `Gửi lên Redpanda: lỗi từ ${clock(fail)}. ` +
-      `Quầy vẫn bán bình thường; ${st.outbox_backlog} sự kiện đang nằm chờ trong outbox và sẽ tự gửi khi có lại.` });
-    else if (st.sync_stuck) out.push({ id: "outbox", s: "warn", since: now - st.oldest_unsent_s * 1000,
+      `Quầy vẫn bán bình thường; ${st.outbox_backlog} sự kiện đang nằm chờ trong outbox và sẽ tự gửi khi có lại.` +
+      (catFail ? ` Kéo theo: ${catText}.` : "") });
+    else if (catFail) out.push({ id: "catalog", s: "warn", since: t(cat.failing_since),
+      text: `Danh mục chưa cập nhật được từ trụ sở (không đọc được topic catalog); đang bán theo danh mục phiên bản ${cat.version}.` });
+    if (!fail && st.sync_stuck) out.push({ id: "outbox", s: "warn", since: now - st.oldest_unsent_s * 1000,
       text: `${st.outbox_backlog} sự kiện chưa gửi được lên trung tâm. Quầy vẫn bán bình thường; outbox sẽ tự gửi khi có mạng.` });
     (st.links || []).forEach((l) => { if (!l.ok) out.push({ id: `link:${l.name}`, s: "warn",
       since: l.seconds_since_ok == null ? null : now - l.seconds_since_ok * 1000, text: `Bản sao máy ${l.name} mất liên lạc (heartbeat không tới).` }); });
@@ -393,6 +414,7 @@ function errorText(status, data) {
   if (d?.error === "branch_not_offline") return "Trung tâm chưa kết luận chi nhánh mất liên lạc nên chưa ghi hộ. Thử lại sau.";
   if (d?.error === "insufficient_stock") return `Không đủ hàng: chỉ còn ${d.qty_on_hand}.`;
   if (d?.error === "product_not_found") return "Không có mã hàng này.";
+  if (d?.error === "product_discontinued") return "Mặt hàng đã ngừng bán (danh mục trụ sở), không bán được. Vẫn nhập được.";
   if (d?.error === "version_conflict") return "Số tồn vừa bị quầy khác sửa, thử lại.";
   if (Array.isArray(d)) return "Số lượng phải là số nguyên từ 1 đến 1000.";
   return `Lỗi mã ${status}.`;
@@ -419,18 +441,20 @@ function renderProducts() {
   const q = document.getElementById("search").value.trim();
   const rows = products.filter((p) => match(p, q));
   document.getElementById("products").innerHTML = rows.length ? rows.map((p) => {
-    const low = p.qty_on_hand < p.reorder_point;
-    return `<tr data-id="${p.product_id}">
+    const low = p.qty_on_hand < p.reorder_point, off = !canSell(p), blocked = off && mode === "sale";
+    return `<tr data-id="${p.product_id}" class="${off ? "off" : ""}">
       <td class="code">${p.product_id}</td>
-      <td>${esc(p.name)}</td>
+      <td>${esc(p.name)}${off ? `<span class="tag-off">Ngừng bán</span>` : ""}</td>
+      <td class="num price">${money(p.price)}</td>
       <td class="num ${low ? "low" : ""}">${p.qty_on_hand}<span class="unit">${esc(p.unit)}</span>${low ? `<small>dưới ngưỡng ${p.reorder_point}</small>` : ""}</td>
-      <td class="act"><button type="button" class="add" data-id="${p.product_id}" aria-label="Thêm ${esc(p.name)} vào phiếu">+ Thêm</button></td>
+      <td class="act"><button type="button" class="add" data-id="${p.product_id}" aria-label="Thêm ${esc(p.name)} vào phiếu" ${blocked ? "disabled" : ""}>+ Thêm</button></td>
     </tr>`;
-  }).join("") : `<tr><td colspan="4" class="none">Không có mặt hàng khớp "${esc(q)}".</td></tr>`;
+  }).join("") : `<tr><td colspan="5" class="none">Không có mặt hàng khớp "${esc(q)}".</td></tr>`;
 }
 
 function addToCart(id) {
   if (!byId(id)) return;
+  if (mode === "sale" && !canSell(byId(id))) return toast("Mặt hàng đã ngừng bán (danh mục trụ sở), không bán được. Vẫn nhập được.", true);
   const line = cart.find((l) => l.product_id === id);
   if (line) {
     if (line.uncertain) return toast("Dòng này đang chờ gửi lại, chưa sửa số lượng được.", true);
@@ -462,11 +486,13 @@ function renderCart() {
   const el = document.getElementById("lines");
   el.innerHTML = cart.length ? cart.map((l, i) => {
     const p = byId(l.product_id) || { name: `Mã ${l.product_id}`, unit: "", qty_on_hand: 0 };
-    const over = sale && l.qty > p.qty_on_hand;
+    const over = sale && l.qty > p.qty_on_hand, off = sale && byId(l.product_id) && !canSell(p);
     const msg = l.msg ? `<div class="msg ${l.uncertain ? "warn" : "err"}">${esc(l.msg)}</div>`
+              : off ? `<div class="msg err">Mặt hàng vừa ngừng bán, bỏ khỏi phiếu.</div>`
               : over ? `<div class="msg warn">Tồn chỉ còn ${p.qty_on_hand} ${esc(p.unit)}.</div>` : "";
+    const price = sale && p.price != null ? ` · ${money(p.price)} × ${l.qty} = <b>${money(p.price * l.qty)}</b>` : "";
     return `<li>
-      <div class="name">${esc(p.name)}<small>Mã ${l.product_id} · tồn ${p.qty_on_hand} ${esc(p.unit)}</small></div>
+      <div class="name">${esc(p.name)}<small>Mã ${l.product_id} · tồn ${p.qty_on_hand} ${esc(p.unit)}${price}</small></div>
       <div class="qty">
         <button type="button" data-i="${i}" data-step="-1" aria-label="Bớt 1" ${l.uncertain ? "disabled" : ""}>−</button>
         <input type="number" min="1" max="1000" step="1" value="${l.qty}" data-i="${i}" aria-label="Số lượng ${esc(p.name)}" ${l.uncertain ? "disabled" : ""}>
@@ -477,7 +503,8 @@ function renderCart() {
     </li>`;
   }).join("") : `<li class="empty-ticket">Phiếu trống. Chọn mặt hàng ở danh sách bên trái hoặc quét mã.</li>`;
   const units = cart.reduce((s, l) => s + l.qty, 0);
-  document.getElementById("summary").innerHTML = cart.length ? `<b>${cart.length}</b> mặt hàng, <b>${units}</b> đơn vị` : "";
+  document.getElementById("summary").innerHTML = cart.length ? `<b>${cart.length}</b> mặt hàng, <b>${units}</b> đơn vị` +
+    (sale ? `<span class="total">Tổng tiền: <b>${money(ticketTotal(cart, products))}</b></span>` : "") : "";
   // Vòng 6: chờ kết luận hoặc chi nhánh đang phục hồi thì chưa gửi được; ghi hộ chỉ có bán
   const m = currentMode();
   document.getElementById("submit").disabled = !cart.length || m === "waiting" || m === "recovering";
@@ -518,14 +545,14 @@ document.getElementById("clear").addEventListener("click", () => { cart = cart.f
 document.getElementById("submit").addEventListener("click", async (ev) => {
   const btn = ev.currentTarget; btn.disabled = true;
   const handoff = currentMode() === "handoff", via = replicas[ri];
-  let done = 0, spent = 0;
+  let done = 0, spent = 0, paid = 0;
   for (let i = 0; i < cart.length; i++) {
     const l = cart[i];
     l.rid ||= newRequestId();
     let outcome;
     try {
       const res = handoff ? await postHandoff(l) : await post(`api/${mode}`, { product_id: l.product_id, qty: l.qty, request_id: l.rid });
-      outcome = { ok: true, res }; done++; spent += res.elapsed_ms ?? 0;
+      outcome = { ok: true, res }; done++; spent += res.elapsed_ms ?? 0; paid += res.amount ?? (res.unit_price ?? 0) * l.qty;
     } catch (e) {
       outcome = e.status ? { status: e.status, data: e.data } : { network: true };
     }
@@ -533,8 +560,9 @@ document.getElementById("submit").addEventListener("click", async (ev) => {
   }
   cart = cart.filter((l) => !l.done);
   const verb = mode === "sale" ? "Đã bán" : "Đã nhập";
-  if (done && handoff) toast(`Đã ghi hộ ${done} mặt hàng qua bản sao ${via}; chi nhánh sẽ áp khi phục hồi.` + (cart.length ? ` Còn ${cart.length} dòng lỗi.` : ""), !!cart.length);
-  else if (done) toast(`${verb} ${done} mặt hàng. Xử lý tại chỗ trong ${ms(spent)} ms.` + (cart.length ? ` Còn ${cart.length} dòng lỗi.` : ""), !!cart.length);
+  const total = mode === "sale" ? ` Tổng ${money(paid)}.` : "";   // theo giá server ghi (giá lúc bán), không theo giá đang hiện
+  if (done && handoff) toast(`Đã ghi hộ ${done} mặt hàng qua bản sao ${via}; chi nhánh sẽ áp khi phục hồi.${total}` + (cart.length ? ` Còn ${cart.length} dòng lỗi.` : ""), !!cart.length);
+  else if (done) toast(`${verb} ${done} mặt hàng.${total} Xử lý tại chỗ trong ${ms(spent)} ms.` + (cart.length ? ` Còn ${cart.length} dòng lỗi.` : ""), !!cart.length);
   else toast("Chưa ghi được dòng nào, xem lỗi ở từng dòng.", true);
   renderCart(); refresh();
 });
@@ -556,6 +584,7 @@ const clock = (ts) => new Date(ts).toLocaleTimeString("vi-VN", { hour12: false }
 // Dải #link do renderAlerts vẽ (vòng 6b); ở đây chỉ còn chip độ trễ tới từng bản sao, đo bằng heartbeat
 function renderLink(s) {
   document.getElementById("link").title = s.relay?.failing_since ? s.relay.last_error || "" : "";
+  document.getElementById("catver").textContent = s.catalog ? `· Danh mục phiên bản ${s.catalog.version}` : "";
   document.getElementById("links").innerHTML = s.links.map((l) => l.ok
     ? `<span>Bản sao máy ${esc(l.name)}: <b>${l.rtt_ms} ms</b></span>`
     : `<span class="down">Bản sao máy ${esc(l.name)}: <b>mất liên lạc</b></span>`).join("");
@@ -757,6 +786,29 @@ function selftest() {
     const again = pone(posAlerts(c, now + 6000, seen), "waiting");
     posAlerts(pctx(), now + 8000, seen);
     return again.since === now && !("waiting" in seen);
+  });
+
+  // Vòng 9 (PT-15): giá, tổng tiền, ngừng bán, P-12
+  T("tiền số nguyên, phân nhóm nghìn kiểu Việt", () => money(15000) === "15.000 đ" && money(0) === "0 đ" && money(null) === "–");
+  T("tổng tiền phiếu = Σ số lượng × giá, mã lạ tính 0", () =>
+    ticketTotal([{ product_id: 1, qty: 2 }, { product_id: 2, qty: 3 }, { product_id: 9, qty: 1 }],
+                [{ product_id: 1, price: 8000 }, { product_id: 2, price: 5000 }]) === 31000 && ticketTotal([], []) === 0);
+  T("ngừng bán thì không bán được; thiếu trường active (chi nhánh cũ) vẫn bán", () =>
+    !canSell({ active: false }) && canSell({ active: true }) && canSell({}) && !canSell(undefined));
+  T("409 product_discontinued: bỏ request_id, báo rõ ngừng bán", () => {
+    const x = settle(line, { status: 409, data: { detail: { error: "product_discontinued" } } });
+    return x.rid === null && !x.uncertain && x.msg.includes("ngừng bán");
+  });
+  const cst = (s) => pst({ catalog: { version: 3, last_ok_at: iso(s), failing_since: iso(s), last_error: "x" } });
+  T("P-12 danh mục không đọc được dưới 15 giây: chưa báo", () => posAlerts(pctx({ st: cst(10) }), now, {}).length === 0);
+  T("P-12 từ 15 giây: vàng, mốc failing_since, ghi phiên bản đang bán", () => {
+    const a = pone(posAlerts(pctx({ st: cst(20) }), now, {}), "catalog");
+    return a && a.s === "warn" && a.since === at(20) && a.text.includes("phiên bản 3");
+  });
+  T("P-12 gộp vào P-01 khi relay cũng lỗi (cùng mất broker)", () => {
+    const st = { ...cst(20), relay: { failing_since: iso(25) } };
+    const l = posAlerts(pctx({ st }), now, {});
+    return l.length === 1 && l[0].id === "relay" && l[0].text.includes("danh mục");
   });
 
   const failed = r.filter(([, ok]) => !ok);

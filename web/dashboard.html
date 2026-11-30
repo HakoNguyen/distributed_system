@@ -100,7 +100,7 @@
   .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
 
   /* ---------- Ô số liệu ---------- */
-  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
+  .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1rem; }
   .kpi { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: .9rem 1.1rem; }
   .kpi span { color: var(--muted); font-size: .85rem; }
   .kpi b { display: block; font-size: 1.7rem; font-weight: 700; margin: .15rem 0 .05rem; letter-spacing: -.01em; }
@@ -148,6 +148,20 @@
   #inv-search { font: inherit; padding: .4rem .7rem; border: 1px solid var(--rule); border-radius: 8px; width: 240px; max-width: 100%; }
   #inv-search:focus-visible, .filters input[type=checkbox]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .filters label { display: inline-flex; gap: .35rem; align-items: center; color: var(--muted); font-size: .9rem; cursor: pointer; }
+
+  /* ---------- Danh mục (vòng 9) ---------- */
+  #cat-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .7rem; align-items: end; }
+  #cat-form label { display: grid; gap: .25rem; font-size: .82rem; color: var(--muted); }
+  #cat-form label.check { display: flex; align-items: center; gap: .4rem; }
+  #cat-form input[type=text], #cat-form input[type=number] { font: inherit; padding: .4rem .6rem; border: 1px solid var(--rule); border-radius: 8px; min-width: 0; }
+  #cat-form input:focus-visible, #cat-table button:focus-visible, #cat-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #cat-form button, #cat-table button { font: inherit; font-size: .85rem; font-weight: 600; padding: .4rem .8rem; border-radius: 8px;
+    border: 1px solid var(--rule); background: var(--card); cursor: pointer; }
+  #cat-form button[type=submit] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #cat-msg { margin: .6rem 0 0; font-size: .9rem; min-height: 1.2rem; }
+  #cat-msg.ok { color: var(--ok); } #cat-msg.err { color: var(--alert); }
+  .tag-off { display: inline-block; margin-left: .3rem; font-size: .72rem; font-weight: 600; color: var(--alert);
+             border: 1px solid currentColor; border-radius: 6px; padding: 0 .35rem; }
 
   /* ---------- Đồng bộ (tab Hệ thống) ---------- */
   #sync { margin: 0; padding-left: .7rem; border-left: 3px solid var(--unknown); }
@@ -254,6 +268,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7M5 10v10h14V10"/></svg>Tổng quan<i class="dot" id="dot-tong-quan"></i></button>
     <button role="tab" id="tab-ton-kho" data-tab="ton-kho" aria-controls="panel-ton-kho">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10"/></svg>Tồn kho</button>
+    <button role="tab" id="tab-danh-muc" data-tab="danh-muc" aria-controls="panel-danh-muc">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h9l7 7-9 9-7-7V4z"/><path d="M8.5 8.5h.01"/></svg>Danh mục<i class="dot" id="dot-danh-muc"></i></button>
     <button role="tab" id="tab-su-kien" data-tab="su-kien" aria-controls="panel-su-kien">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>Sự kiện</button>
     <button role="tab" id="tab-he-thong" data-tab="he-thong" aria-controls="panel-he-thong">
@@ -281,6 +297,7 @@
       <div class="kpi" id="kpi-low"><span>Cần đặt thêm</span><b>–</b><small></small></div>
       <div class="kpi" id="kpi-alive"><span>Chi nhánh hoạt động</span><b>–</b><small></small></div>
       <div class="kpi" id="kpi-sync"><span>Đồng bộ về trụ sở</span><b>–</b><small></small></div>
+      <div class="kpi" id="kpi-revenue"><span>Doanh thu hôm nay</span><b>–</b><small></small></div>
     </div>
     <div class="grid-2">
       <div class="card">
@@ -306,6 +323,30 @@
         <span id="inv-count"></span>
       </div>
       <div class="table-wrap"><table id="inv"></table></div>
+    </div>
+  </section>
+
+  <!-- ================= Danh mục và giá (vòng 9, PT-15) ================= -->
+  <section id="panel-danh-muc" role="tabpanel" aria-labelledby="tab-danh-muc" class="stack" hidden>
+    <div class="page-head"><h1>Danh mục và giá</h1><span id="cat-versions"></span></div>
+    <div class="card">
+      <div class="card-head"><h2>Thêm hoặc sửa mặt hàng</h2><span>gửi lên topic catalog; mọi chi nhánh, bản sao tự áp trong vài giây</span></div>
+      <div class="card-body">
+        <form id="cat-form" autocomplete="off">
+          <label>Mã hàng<input type="number" id="cat-id" min="1" step="1" required></label>
+          <label>Tên<input type="text" id="cat-name" maxlength="100" required></label>
+          <label>Đơn vị<input type="text" id="cat-unit" maxlength="20" required></label>
+          <label>Giá (đồng)<input type="text" id="cat-price" inputmode="numeric" required placeholder="15000"></label>
+          <label>Ngưỡng đặt hàng<input type="number" id="cat-reorder" min="0" step="1" required></label>
+          <label class="check"><input type="checkbox" id="cat-active" checked> Đang bán</label>
+          <button type="submit">Lưu</button>
+        </form>
+        <p id="cat-msg" role="status"></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Danh mục</h2><span id="cat-count"></span></div>
+      <div class="table-wrap"><table id="cat-table"></table></div>
     </div>
   </section>
 
@@ -426,6 +467,29 @@ async function fetchWithTimeout(url, ms) {
   try { return await getJSON(url, ctl.signal); } finally { clearTimeout(t); }
 }
 const orNull = (p) => p.catch(() => null);
+// Sửa danh mục (vòng 9): PUT lũy đẳng (trạng thái đầy đủ), qua cổng đang dùng như mọi lời gọi khác
+async function putJSON(u, body) {
+  const r = await fetch(url(u), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(`${u} trả về ${r.status}`), { status: r.status, data });
+  return data;
+}
+
+// ---------------------------------------------------------------------------
+// Danh mục, giá, doanh thu (vòng 9, PT-15). Tiền là số nguyên (đồng). Hàm thuần: selftest.
+// ---------------------------------------------------------------------------
+const money = (n) => (n == null ? "–" : `${Number(n).toLocaleString("vi-VN")} đ`);
+// "15.000", "15 000", "15000" -> 15000; số lẻ, âm, chữ -> null (server cũng từ chối: 422)
+function parseMoney(text) {
+  const t = String(text).trim().replace(/[.\s]/g, "");
+  return /^\d{1,9}$/.test(t) ? Number(t) : null;
+}
+const revenueTotal = (rev = {}) => Object.values(rev).reduce((a, r) => ({ amount: a.amount + r.amount, sales: a.sales + r.sales }), { amount: 0, sales: 0 });
+// Phiên bản mới nhất mà trang biết: của bản sao đang trả lời và mọi digest đọc được (bản sao cũng có thể trễ)
+const latestCatalog = (version, digests = {}) => Math.max(version ?? 0, ...Object.values(digests).map((d) => d?.catalog?.version ?? 0));
+// Chi nhánh đang dùng danh mục cũ hơn `latest` (theo heartbeat); chưa báo phiên bản thì không kết luận
+const catalogLag = (nodes, latest) => nodes.filter((n) => n.catalog_version != null && n.catalog_version < latest)
+  .map((n) => ({ branch_id: n.branch_id, version: n.catalog_version }));
 
 const clock = (ts) => new Date(ts).toLocaleTimeString("vi-VN", { hour12: false });
 // Giờ kèm ngày khi không phải hôm nay (dữ liệu demo có thể nằm từ hôm trước)
@@ -439,7 +503,7 @@ const worse = (a, b) => (WORSE[b] > WORSE[a] ? b : a);
 // ---------------------------------------------------------------------------
 // Tab ở thanh bên. Tab đang mở nằm trong #hash để tải lại trang vẫn giữ.
 // ---------------------------------------------------------------------------
-const TABS = ["tong-quan", "ton-kho", "su-kien", "he-thong"];
+const TABS = ["tong-quan", "ton-kho", "danh-muc", "su-kien", "he-thong"];
 function showTab(id, focus) {
   if (!TABS.includes(id)) id = TABS[0];
   for (const t of TABS) {
@@ -581,7 +645,7 @@ function branchState(n, sync, st) {
 const handoffText = (h) => h && (h.pending || h.applied || h.rejected)
   ? { s: h.rejected ? "bad" : h.pending ? "warn" : "muted", text: `chờ ${h.pending} · đã áp ${h.applied} · từ chối ${h.rejected}` } : null;
 
-function renderBranches(nodes, sync, statuses, handoff = {}) {
+function renderBranches(nodes, sync, statuses, handoff = {}, revenue = {}, latest = 0) {
   const el = document.getElementById("branches");
   if (!nodes.length) {
     el.innerHTML = `<tbody><tr class="empty-row"><td>Chưa chi nhánh nào gửi heartbeat tới bản sao này. Kiểm tra dòng REPLICA_URLS trong file .env của các máy, và chắc rằng cổng 8000 của máy này đã mở.</td></tr></tbody>`;
@@ -595,12 +659,15 @@ function renderBranches(nodes, sync, statuses, handoff = {}) {
     return `<tr style="--c:${color(n.branch_id)}">
       <td class="name"><span class="bname">CN${n.branch_id} ${esc(n.branch_name)}</span></td>
       <td class="name"><span class="pill ${b.s}">${b.label}</span></td>
+      <td title="Doanh thu trong ngày theo giá lúc bán, từ sự kiện bản sao đang trả lời đã nhận">${money(revenue[n.branch_id]?.amount ?? 0)} <span class="muted">· ${revenue[n.branch_id]?.sales ?? 0} lượt</span></td>
+      <td class="${n.catalog_version != null && n.catalog_version < latest ? "warn" : "muted"}" title="Phiên bản danh mục chi nhánh đang dùng (theo heartbeat); mới nhất ${latest}">${
+        n.catalog_version == null ? "–" : `v${n.catalog_version}${n.catalog_version < latest ? " (cũ)" : ""}`}</td>
       <td class="${n.outbox_backlog > 0 ? "warn" : "muted"}">${n.outbox_backlog}</td>
       <td title="Biến động mới nhất của chi nhánh mà bản sao này đã có, và lúc bản sao cập nhật nó">#${n.last_movement ?? "–"} <span class="muted">· ${ago(n.snapshot_updated_at)}</span></td>
       <td class="${h?.s ?? "muted"}" title="Lượt bán ghi hộ ở trung tâm khi chi nhánh mất liên lạc (vòng 6): chờ chi nhánh áp, đã áp, bị từ chối vì không đủ tồn thật">${h?.text ?? "–"}</td>
     </tr>`;
   }).join("");
-  el.innerHTML = `<thead><tr><th class="name">Chi nhánh</th><th class="name">Trạng thái</th><th>Chờ gửi</th><th>Biến động gần nhất</th><th>Ghi hộ</th></tr></thead><tbody>${body}</tbody>`;
+  el.innerHTML = `<thead><tr><th class="name">Chi nhánh</th><th class="name">Trạng thái</th><th>Doanh thu hôm nay</th><th>Danh mục</th><th>Chờ gửi</th><th>Biến động gần nhất</th><th>Ghi hộ</th></tr></thead><tbody>${body}</tbody>`;
   branchWorst = worst;   // chấm tab Tổng quan: gộp thêm mức cảnh báo cao nhất ở refresh()
   setDot("tong-quan", worst);
 }
@@ -649,6 +716,8 @@ function renderKpis(view, sync) {
          [...off.map((n) => `CN${n.branch_id} mất liên lạc`), ...sus.map((n) => `CN${n.branch_id} nghi ngờ`)].join(", ") || "đủ heartbeat",
          off.length ? "bad" : sus.length ? "warn" : "");
   setKpi("kpi-sync", sync.down ? "Dừng" : "Đang chạy", sync.short, sync.down ? "bad" : "");
+  const rev = revenueTotal(view.revenue);
+  setKpi("kpi-revenue", money(rev.amount), `${rev.sales} lượt bán, theo dữ liệu bản sao ${view.served_by} đã nhận`);
 }
 
 function renderLowStock(items, nodes) {
@@ -703,7 +772,7 @@ function renderInventory(items, nodes) {
       const via = c.source === "reconcile" ? `<i class="via" aria-label="qua đối soát"></i>` : "";
       return `<td class="${cls}" title="${title}">${c.qty}${via}</td>`;
     }).join("");
-    return `<tr><td class="id">${p.product_id}</td><td class="name">${esc(p.name)} <small class="muted">${esc(p.unit)}</small></td>${cells}` +
+    return `<tr><td class="id">${p.product_id}</td><td class="name">${esc(p.name)} <small class="muted">${esc(p.unit)}</small>${p.active === false ? `<span class="tag-off">Ngừng bán</span>` : ""}</td>${cells}` +
            `<td class="muted">${p.reorder_point}</td><td class="total">${p.total}</td></tr>`;
   }).join("") || `<tr class="empty-row"><td colspan="${branches.length + 4}">Không có mặt hàng khớp bộ lọc.</td></tr>`;
 
@@ -712,6 +781,50 @@ function renderInventory(items, nodes) {
 }
 document.getElementById("inv-search").addEventListener("input", () => invData && renderInventory(invData.items, invData.nodes));
 document.getElementById("inv-low").addEventListener("change", () => invData && renderInventory(invData.items, invData.nodes));
+
+let catData = [];
+function renderCatalog(view, latest) {
+  catData = view.catalog || [];
+  const lag = catalogLag(view.nodes, latest);
+  document.getElementById("cat-versions").textContent = `bản sao ${view.served_by}: phiên bản ${view.catalog_version}` +
+    view.nodes.map((n) => ` · CN${n.branch_id}: ${n.catalog_version ?? "–"}`).join("") + (lag.length ? ` (mới nhất ${latest})` : "");
+  setDot("danh-muc", lag.length ? "warn" : "ok");
+  document.getElementById("cat-count").textContent = `${catData.length} mặt hàng, ${catData.filter((c) => !c.active).length} ngừng bán`;
+  document.getElementById("cat-table").innerHTML = `<thead><tr><th class="id">Mã</th><th class="name">Mặt hàng</th><th>Giá</th><th>Ngưỡng</th><th>Phiên bản</th><th></th></tr></thead><tbody>` +
+    catData.map((c) => `<tr><td class="id">${c.product_id}</td>
+      <td class="name">${esc(c.name)} <small class="muted">${esc(c.unit)}</small>${c.active ? "" : `<span class="tag-off">Ngừng bán</span>`}</td>
+      <td>${money(c.price)}</td><td class="muted">${c.reorder_point}</td><td class="muted">${c.version}</td>
+      <td><button type="button" data-edit="${c.product_id}">Sửa</button> <button type="button" data-toggle="${c.product_id}">${c.active ? "Ngừng bán" : "Bán lại"}</button></td></tr>`).join("") + `</tbody>`;
+}
+const catMsg = (text, ok) => { const m = document.getElementById("cat-msg"); m.textContent = text; m.className = ok ? "ok" : "err"; };
+async function saveCatalog(id, body) {
+  try {
+    const r = await putJSON(`api/catalog/${id}`, body);
+    catMsg(`Đã gửi mã ${id} (phiên bản ${r.version}, qua bản sao ${r.node}). Các chi nhánh, bản sao sẽ áp trong vài giây; chi nhánh mất mạng áp khi có mạng lại.`, true);
+  } catch (e) {
+    catMsg(e.status === 422 ? "Dữ liệu không hợp lệ: giá và ngưỡng là số nguyên không âm (đồng), tên và đơn vị không để trống."
+      : e.status === 503 ? "Không đưa được lên Redpanda (có thể mất đa số broker). Danh mục chưa đổi; quầy vẫn bán theo danh mục cũ. Thử lại sau."
+      : `Không gửi được (${e.message}). Danh mục chưa đổi.`, false);
+  }
+}
+document.getElementById("cat-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const v = (id) => document.getElementById(id).value.trim();
+  const price = parseMoney(v("cat-price")), id = Number(v("cat-id")), reorder = Number(v("cat-reorder"));
+  if (price == null) return catMsg("Giá phải là số nguyên đồng, không âm (vd. 15000 hoặc 15.000).", false);
+  if (!Number.isInteger(id) || id < 1 || !Number.isInteger(reorder) || reorder < 0) return catMsg("Mã hàng, ngưỡng phải là số nguyên.", false);
+  saveCatalog(id, { name: v("cat-name"), unit: v("cat-unit"), price, reorder_point: reorder, active: document.getElementById("cat-active").checked });
+});
+document.getElementById("cat-table").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-edit], button[data-toggle]");
+  const c = b && catData.find((x) => x.product_id === Number(b.dataset.edit ?? b.dataset.toggle));
+  if (!c) return;
+  if (b.dataset.toggle) return saveCatalog(c.product_id, { name: c.name, unit: c.unit, price: c.price, reorder_point: c.reorder_point, active: !c.active });
+  const set = (id, val) => { document.getElementById(id).value = val; };
+  set("cat-id", c.product_id); set("cat-name", c.name); set("cat-unit", c.unit); set("cat-price", c.price); set("cat-reorder", c.reorder_point);
+  document.getElementById("cat-active").checked = c.active;
+  document.getElementById("cat-price").focus();
+});
 
 let shownEvents = [];
 let traced = null;           // sự kiện đang truy vết
@@ -926,9 +1039,10 @@ const DEAD_LETTER_ALERT_S = 300;  // thông điệp hỏng (vòng 8): vàng 5 ph
 const GATE_PROBE_S = 10;          // dò cổng vào
 const BROKER_ALERT_S = 15;        // sink mất broker: dưới mốc này là bầu leader (đo ở K3: 6–10 giây), như mốc đối soát
 const SEV = { warn: 1, bad: 2 };
+const CATALOG_STALE_S = 30;       // D-23: chi nhánh dùng danh mục cũ liên tục chừng này (vài giây sau khi đổi là bình thường)
 
 function alertsFrom(inp, now) {
-  const { direct, nodes = [], digests = {}, statuses = {}, gates, connError, lagging = {} } = inp;
+  const { direct, nodes = [], digests = {}, statuses = {}, gates, connError, lagging = {}, catalogVersion } = inp;
   const out = [];
   const add = (a) => out.push({ since: null, kids: [], kidIds: [], ...a });
   const t = (ts) => (ts ? Date.parse(ts) : null);
@@ -1045,6 +1159,17 @@ function alertsFrom(inp, now) {
       if (n?.outbox_backlog > 0 && verdict !== "OFFLINE")
         add({ id: `outbox:${b}`, s: "warn", hold: OUTBOX_ALERT_S * 1000, text: `CN${b}: ${n.outbox_backlog} sự kiện chờ gửi lên Redpanda (theo heartbeat)` });
     }
+  });
+  // D-23 (vòng 9, PT-15): chi nhánh dùng danh mục cũ hơn phiên bản mới nhất trang biết; gộp vào CN mất liên lạc / nghi ngờ
+  const latest = latestCatalog(catalogVersion, digests);
+  catalogLag(nodes, latest).forEach(({ branch_id: b, version }) => add({ id: `catalog:${b}`, s: "warn", hold: CATALOG_STALE_S * 1000,
+    parent: `branch:${b}`, kid: `CN${b} dùng danh mục cũ`, text: `CN${b} dùng danh mục cũ (phiên bản ${version}, mới nhất ${latest})` }));
+  // D-24: consumer danh mục của bản sao X không đọc được topic catalog từ BROKER_ALERT_S; gộp vào D-03 / D-02
+  reach.forEach(([x, d]) => {
+    const f = d.catalog?.failing_since;
+    if (f && now - Date.parse(f) >= BROKER_ALERT_S * 1000)
+      add({ id: `catalog-read:${x}`, s: "warn", since: t(f), parent: `sink-lost:${x}`, kid: `bản sao ${x} không đọc được danh mục`,
+            text: `Bản sao ${x} không đọc được topic catalog (danh mục), đang dùng phiên bản ${d.catalog.version}` });
   });
   // D-22 (vòng 8, PT-06): thông điệp hỏng vào dead_letter trong DEAD_LETTER_ALERT_S gần nhất; cùng một thông điệp tới
   // mọi bản sao (mỗi bản sao một consumer group) nên gộp thành một dòng
@@ -1402,7 +1527,9 @@ async function refresh() {
     const sync = syncState(shown.digest);
     renderKpis(shown, sync);
     const handoff = handoffTotals(peers ? peers.digests : { [shown.served_by]: shown.digest });
-    renderBranches(shown.nodes, sync, peers?.statuses, handoff);
+    const latest = latestCatalog(shown.catalog_version, peers?.digests);
+    renderBranches(shown.nodes, sync, peers?.statuses, handoff, shown.revenue, latest);
+    renderCatalog(shown, latest);
     renderNodeTable(shown.nodes, sync, peers?.statuses);
     setDot("he-thong", worse(worse(renderTopology(peers, shown), replicaState), sync.down ? "bad" : "ok"));
   }
@@ -1412,6 +1539,7 @@ async function refresh() {
     direct: !peers, nodes: shown?.nodes ?? [], statuses: peers ? peers.statuses : {},
     digests: peers ? peers.digests : shown ? { [shown.served_by]: shown.digest } : {},
     gates: { list: gates, cur: gi, down: gateDown, lost: gateLost }, connError: connSince, lagging: Object.fromEntries(lagging),
+    catalogVersion: shown?.catalog_version,
   }, now), now);
   renderSysAlert(active, !peers && !!shown);
   renderIncidents();
@@ -1740,6 +1868,39 @@ function selftest() {
     const st = { recs: {}, log: [] };
     for (let i = 0; i < 205; i++) { trackAlerts(st, [A({ id: `k${i}`, since: now })], now + i * 10000); trackAlerts(st, [], now + i * 10000 + 1); trackAlerts(st, [], now + i * 10000 + 2); }
     return st.log.length === 200 && st.log[199].id === "k204";
+  });
+
+  // Vòng 9 (PT-15): tiền, doanh thu, danh mục cũ, D-23, D-24
+  T("tiền số nguyên, phân nhóm nghìn kiểu Việt", () => money(15000) === "15.000 đ" && money(null) === "–");
+  T("nhập giá: 15000, 15.000, 15 000 là 15000; số lẻ, âm, chữ bị từ chối", () =>
+    parseMoney("15000") === 15000 && parseMoney("15.000") === 15000 && parseMoney(" 15 000 ") === 15000 && parseMoney("0") === 0 &&
+    parseMoney("1,5") === null && parseMoney("-5") === null && parseMoney("abc") === null && parseMoney("") === null);
+  T("doanh thu toàn chuỗi = cộng các chi nhánh; chưa có lượt nào là 0", () => {
+    const r = revenueTotal({ 1: { amount: 16000, sales: 2 }, 2: { amount: 5000, sales: 1 } });
+    return r.amount === 21000 && r.sales === 3 && revenueTotal({}).amount === 0 && revenueTotal(undefined).sales === 0;
+  });
+  T("phiên bản mới nhất = lớn nhất của bản sao đang trả lời và các digest", () =>
+    latestCatalog(4, { A: dgx({ catalog: { version: 6 } }), B: null, C: dgx() }) === 6 && latestCatalog(null, {}) === 0);
+  T("danh mục cũ: chỉ chi nhánh báo phiên bản thấp hơn; chưa báo thì không kết luận", () =>
+    JSON.stringify(catalogLag([nd(1, "ONLINE", { catalog_version: 5 }), nd(2, "ONLINE", { catalog_version: 3 }), nd(3)], 5)) === '[{"branch_id":2,"version":3}]');
+  T("D-23 CN2 dùng danh mục cũ: vàng, chờ 30 giây, ghi hai phiên bản", () => {
+    const a = one(alertsFrom(inp({ catalogVersion: 5, nodes: [nd(1, "ONLINE", { catalog_version: 5 }), nd(2, "ONLINE", { catalog_version: 3 }), nd(3)] }), now), "catalog:2");
+    return a && a.s === "warn" && a.hold === 30000 && a.text.includes("3") && a.text.includes("5");
+  });
+  T("D-23 gộp vào 'CN2 mất liên lạc' khi CN2 OFFLINE (K17)", () => {
+    const l = alertsFrom(inp({ catalogVersion: 5, nodes: [nd(1), nd(2, "OFFLINE", { catalog_version: 3 }), nd(3)] }), now);
+    const b = one(l, "branch:2");
+    return b && b.kidIds.includes("catalog:2") && !one(l, "catalog:2");
+  });
+  T("D-24 bản sao B không đọc được topic catalog từ 15 giây: vàng; dưới 15 giây chưa báo", () => {
+    const c = (s) => dgx({ catalog: { version: 4, failing_since: iso(s) } });
+    const a = one(alertsFrom(inp({ digests: { A: dgx(), B: c(20), C: dgx() } }), now), "catalog-read:B");
+    return a && a.s === "warn" && a.text.includes("4") && !one(alertsFrom(inp({ digests: { A: dgx(), B: c(5), C: dgx() } }), now), "catalog-read:B");
+  });
+  T("D-24 gộp vào 'Cụm Redpanda mất đa số' (qua bản sao không đọc được Redpanda)", () => {
+    const lost = (o) => dgx({ broker_ok: false, broker_lost_at: iso(30), brokers_up: null, ...o });
+    const l = alertsFrom(inp({ digests: { A: lost({ catalog: { version: 4, failing_since: iso(25) } }), B: lost(), C: lost() } }), now);
+    return l.length >= 1 && one(l, "cluster")?.kidIds.includes("catalog-read:A") && !one(l, "catalog-read:A");
   });
 
   const failed = results.filter(([, ok]) => !ok);

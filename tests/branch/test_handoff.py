@@ -297,7 +297,7 @@ CLEAN = P()
     # Đang RECOVERING
     ("RECOVERING", False, {"A": CLEAN, "B": CLEAN}, 1, ("ONLINE", False)),        # mọi bản sao trả lời, sạch
     ("RECOVERING", False, {"A": CLEAN, "B": P([1])}, 1, ("RECOVERING", False)),   # còn lượt chờ áp
-    ("RECOVERING", False, {"A": CLEAN, "B": P(accepting=True)}, 1, ("RECOVERING", False)),  # B còn nhận ghi hộ
+    ("RECOVERING", False, {"A": CLEAN, "B": P(accepting=True)}, 1, ("RECOVERING", False)),  # vừa khởi động (K15): B còn nhận ghi hộ, chờ
     ("RECOVERING", False, {"A": CLEAN, "B": None}, 59, ("RECOVERING", False)),    # B không gọi được: chờ
     ("RECOVERING", False, {"A": CLEAN, "B": None}, 60, ("ONLINE", True)),         # hết 60 giây: ONLINE kèm cảnh báo
     ("RECOVERING", False, {"A": P(accepting=True), "B": None}, 120, ("RECOVERING", False)),  # hết hạn chỉ cho bản sao không gọi được
@@ -306,14 +306,49 @@ CLEAN = P()
     ("ONLINE", False, {"A": None, "B": None}, 0, ("ONLINE", False)),               # K3: cô lập hẳn vẫn bán tại chỗ
     ("ONLINE", False, {"A": None, "B": CLEAN}, 0, ("ONLINE", False)),
     ("ONLINE", False, {"A": CLEAN, "B": P([1])}, 0, ("RECOVERING", False)),       # có ghi hộ mới: áp trước khi bán tiếp
-    ("ONLINE", False, {"A": P(accepting=True)}, 0, ("RECOVERING", False)),        # vừa unpause: đa số vẫn thấy OFFLINE
+    ("ONLINE", False, {"A": P(accepting=True)}, 0, ("ONLINE", False)),            # vừa unpause, chưa có ghi hộ: bán ngay; lượt tới sau áp muộn
+    ("ONLINE", False, {"A": P(accepting=True), "B": CLEAN, "C": P(accepting=True)}, 0, ("ONLINE", False)),  # sau heal (K3, K4): đa số còn OFFLINE, không ghi hộ
+    ("ONLINE", False, {"A": P(accepting=True), "B": None}, 0, ("ONLINE", False)),  # đang cut: bản sao gọi được còn nhận ghi hộ
+    ("ONLINE", False, {"A": P([1], accepting=True), "B": CLEAN}, 0, ("RECOVERING", False)),  # heal có ghi hộ (hai nơi cùng ghi): áp trước
     ("ONLINE", True, {"A": CLEAN, "B": None}, 0, ("ONLINE", True)),                # vẫn chưa gom được từ B
     ("ONLINE", True, {"A": CLEAN, "B": CLEAN}, 0, ("ONLINE", False)),              # gom đủ: hết cảnh báo
 ])
 def test_recovery_state_transitions(state, incomplete, pulls, elapsed, expected):
-    """PT-14: ONLINE chỉ khi mọi bản sao trả lời, không còn PENDING, không còn nhận ghi hộ; hết 60 giây mà vẫn có bản
-    sao không gọi được thì ONLINE kèm incomplete; đang ONLINE thì bản sao không gọi được không làm dừng quầy."""
+    """PT-14: có PENDING ở bản sao gọi được thì RECOVERING. Đang RECOVERING (khởi động) thì ONLINE chỉ khi mọi bản sao
+    trả lời, không còn PENDING, không còn nhận ghi hộ; hết 60 giây mà vẫn có bản sao không gọi được thì ONLINE kèm
+    incomplete. Đang ONLINE thì `accepting` một mình hay bản sao không gọi được không làm dừng quầy."""
     assert branch.next_recovery_state(state, incomplete, pulls, elapsed) == expected
+
+
+def test_sale_not_blocked_after_heal_without_handoff(branch_client):
+    """PT-14, PT-01: đang ONLINE, mọi bản sao còn kết luận OFFLINE (vừa heal) nhưng không có ghi hộ: vẫn ONLINE, bán được."""
+    seed_branch()
+    pulls = {n: handoff_pull(n, [], accepting=True) for n in "ABC"}
+
+    branch.recovery_once(lambda name: pulls[name], lambda name, p: None, list(pulls))
+
+    assert branch.recovery["state"] == "ONLINE"
+    assert branch_client.post("/api/sale", json={"product_id": 1, "qty": 1}).status_code == 200
+
+
+def test_handoff_arriving_after_online_is_applied_late_by_same_rules(branch_client):
+    """PT-14, PT-09, PT-08: lượt ghi hộ tới sau khi chi nhánh đã ONLINE được áp ở lần kéo kế tiếp, sau lượt bán mới,
+    theo cùng luật: thiếu tồn thật thì REJECTED, ghi lại và báo bản sao; không bán lố, không mất lặng lẽ."""
+    stock = seed_branch()
+    set_qty(1, 3)
+    assert branch_client.post("/api/sale", json={"product_id": 1, "qty": 2, "request_id": "local-1"}).status_code == 200
+    pulls = {"A": handoff_pull("A", [(1, "r1", 1, 2)], accepting=True), "B": handoff_pull("B", [])}
+    acks = {}
+
+    branch.recovery_once(lambda name: pulls[name], lambda name, p: acks.__setitem__(name, p), list(pulls))
+
+    assert branch.recovery["state"] == "RECOVERING"
+    assert branch_qty(1) == 1
+    assert count("stock_movement") == len(stock) + 1
+    assert rejected_rows() == [{"request_id": "r1", "product_id": 1, "qty": 2,
+                                "reason": "insufficient_stock", "qty_on_hand": 1}]
+    assert [(r["handoff_id"], r["status"], r["reason"]) for r in acks["A"]["results"]] == [
+        (1, "REJECTED", "insufficient_stock")]
 
 
 # ---------------------------------------------------------------------------

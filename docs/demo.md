@@ -452,10 +452,12 @@ Chi tiết từng kịch bản:
 2. Dashboard máy A: các sự kiện của CN2 hiện ra, cột **Trễ** tô vàng (trên 5 giây); thẻ CN2 hết đỏ.
 3. Ô bản sao: dòng B hiện **Đang đuổi theo, thiếu N sự kiện**, N giảm dần, rồi chuyển sang **Khớp từng ô**, cùng dấu vân tay với A.
 4. Vệt served-by có lại chữ `B`: nginx tự đưa bản sao B trở lại sau tối đa 10 giây (`fail_timeout=10s`).
-5. Từ vòng 6: POS máy B báo **"Chi nhánh đang phục hồi"** vài giây (bán trả 503 `branch_recovering`) rồi bán lại bình
-   thường, dù không có lượt ghi hộ nào. Lý do: lúc vừa cắm lại, bản sao A, C vẫn kết luận CN2 OFFLINE (còn nhận ghi hộ),
-   nên chi nhánh chờ tới khi không bản sao nào còn nhận ghi hộ (PT-14). Không phải lỗi. Đo 27/11/2026 (3 node một
-   máy, `make heal N=b`): RECOVERING từ giây 4,6 tới giây 6,3; `make heal N=a` (K7c): CN1 RECOVERING từ giây 2,1 tới 5,9.
+5. Từ vòng 11: POS máy B bán liền mạch qua lúc cắm lại, không có "Chi nhánh đang phục hồi". Lúc vừa cắm lại bản sao A
+   vẫn kết luận CN2 OFFLINE thêm vài giây (còn nhận ghi hộ), nhưng chi nhánh đang ONLINE chỉ quay lại RECOVERING khi
+   thấy lượt ghi hộ PENDING (PT-14); không có ghi hộ thì không chặn. Đo 01/12/2026 (3 node một máy, lấy mẫu
+   `/api/status` CN2 mỗi ~0,4 giây, bán 1 lượt mỗi ~0,8 giây thẳng `:8011`, cut 35 giây): 98/98 lượt bán 200, không lần
+   nào RECOVERING; bản sao A còn `accepting` ở giây 2,5 sau `heal`. (Vòng 6–10: RECOVERING 2–5 giây, 503
+   `branch_recovering`.) Có ghi hộ trong lúc cut (K15 biến thể hai nơi cùng ghi) thì vẫn vào RECOVERING để áp.
 
 **Nói:** Ba cơ chế tự phục hồi chạy cùng lúc mà không ai can thiệp:
 - **Outbox** giữ sự kiện của chi nhánh, relay gửi tiếp từ đúng chỗ dừng.
@@ -846,11 +848,18 @@ ONLINE ở cả 3 sau ≤ 4 giây. kill: góc nhìn SUSPECT ở giây 3–7, OFF
 B, C ghi nhận góc nhìn đó sau ≤ 5 giây; kết luận ONLINE suốt 30 giây ở cả 3; `tre.sh off` thì góc nhìn A về ONLINE
 sau ~6 giây.
 
-Từ vòng 6, sau `unpause` và sau `start` chi nhánh ở **RECOVERING** vài giây dù không có ghi hộ (đa số còn kết luận
-OFFLINE, tức còn nhận ghi hộ; chi nhánh chờ tới khi hết, PT-14); POS báo "Chi nhánh đang phục hồi", dashboard ghi
-"Đang phục hồi (áp ghi hộ)". Không phải lỗi. Đo 27/11/2026 (3 node một máy, lấy mẫu `/api/status` mỗi 0,5 giây, mốc 0
-= lúc chạy lệnh): `unpause`: RECOVERING ngay, ONLINE ở giây 5,0; `start` sau `kill`: RECOVERING ở giây 1,3, ONLINE ở
-giây 5,6. Pause, kill: kết luận SUSPECT ở giây 8–9, OFFLINE ở giây 16–17 như vòng 5.
+Sau `start` (khởi động lại) chi nhánh ở **RECOVERING** vài giây dù không có ghi hộ (đa số còn kết luận OFFLINE, tức còn
+nhận ghi hộ; chi nhánh chờ tới khi hết, PT-14); POS báo "Chi nhánh đang phục hồi", dashboard ghi "Đang phục hồi (áp ghi
+hộ)". Không phải lỗi. Sau `unpause`, từ vòng 11, chi nhánh còn ONLINE trong bộ nhớ nên chỉ vào RECOVERING khi có ghi hộ
+PENDING; không có thì bán ngay. Lượt ghi hộ lọt vào bản sao trong vài giây đầu sau `unpause` (đa số còn OFFLINE) được
+áp ở lần kéo kế tiếp, sau lượt bán mới (ngoại lệ thứ hai của PT-14, `docs/spec.md` mục 6). Đo 01/12/2026 (3 node một
+máy, lấy mẫu `/api/status` mỗi ~0,4 giây, mốc 0 = lúc `unpause`, pause 25 giây): không ghi hộ: ONLINE ở mẫu đầu
+(giây 0,5), 0 lượt 503 (vòng 6: RECOVERING ngay, ONLINE ở giây 5,0); 3 lượt ghi hộ lúc pause: RECOVERING ở giây 0,6,
+áp đủ 3, ONLINE ở giây 4,6; gửi ghi hộ ngay sau `unpause`: 7 lượt lọt (giây 0,3–2,3, lượt thứ 8 trở đi 409), mỗi lượt
+áp sau 1,7–1,9 giây, 2 lượt bán tại chỗ chen trước, rồi RECOVERING 4,1 giây. Lượt bán gửi lúc pause (nằm trong hàng
+đợi TCP) được ghi ngay sau `unpause` khi không có ghi hộ; POS giữ `request_id` nên gửi lại không trừ hai lần. `start`
+sau `kill`: RECOVERING ở giây 1,3, ONLINE ở giây 5,6 (vòng 6). Pause, kill: kết luận SUSPECT ở giây 8–9, OFFLINE ở
+giây 16–17 như vòng 5.
 
 ### K15. Chi nhánh sập vẫn bán: ghi hộ (hinted handoff)
 

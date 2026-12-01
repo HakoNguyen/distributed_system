@@ -309,18 +309,22 @@ def next_recovery_state(state: str, incomplete: bool, pulls: dict[str, dict | No
                         elapsed_s: float) -> tuple[str, bool]:
     """Trạng thái kế tiếp từ kết quả kéo của mọi bản sao (None = không gọi được). Hàm thuần (docs/spec.md mục 4).
 
-    - Bản sao gọi được còn lượt PENDING, hoặc còn nhận ghi hộ (kết luận của nó vẫn OFFLINE): RECOVERING.
-    - Mọi bản sao trả lời và sạch: ONLINE, hết cảnh báo.
-    - Còn bản sao không gọi được: đang ONLINE thì giữ ONLINE (K3: quầy bị cô lập vẫn bán tại chỗ); đang RECOVERING thì
-      chờ, quá RECOVERY_TIMEOUT_S giây thì ONLINE kèm incomplete (ngoại lệ của PT-14).
+    - Bản sao gọi được còn lượt PENDING: RECOVERING (áp trước khi bán tiếp), dù đang ở trạng thái nào.
+    - Đang ONLINE: `accepting` một mình (vừa heal, vừa unpause: đa số còn kết luận OFFLINE vài giây) không kéo về
+      RECOVERING; bản sao không gọi được cũng không (K3: quầy bị cô lập vẫn bán tại chỗ). Hết cảnh báo khi mọi bản sao
+      trả lời. Lượt ghi hộ tới sau lần kéo này được áp ở lần kéo kế tiếp, theo cùng luật.
+    - Đang RECOVERING (vừa khởi động, K15): còn bản sao nhận ghi hộ thì chờ; mọi bản sao trả lời và sạch thì ONLINE;
+      còn bản sao không gọi được thì chờ, quá RECOVERY_TIMEOUT_S giây thì ONLINE kèm incomplete (ngoại lệ của PT-14).
     """
     reached = [p for p in pulls.values() if p is not None]
-    if any(p["pending"] or p["accepting"] for p in reached):
+    if any(p["pending"] for p in reached):
+        return "RECOVERING", incomplete
+    if state == "ONLINE":
+        return "ONLINE", incomplete and len(reached) < len(pulls)
+    if any(p["accepting"] for p in reached):
         return "RECOVERING", incomplete
     if len(reached) == len(pulls):
         return "ONLINE", False
-    if state == "ONLINE":
-        return "ONLINE", incomplete
     if elapsed_s >= RECOVERY_TIMEOUT_S:
         return "ONLINE", True
     return "RECOVERING", incomplete

@@ -261,7 +261,10 @@ Chi nhánh khởi động luôn ở **RECOVERING**: chưa nhận bán, nhập (5
 `request_id` chống trùng), lượt không đủ tồn thật thì REJECTED; commit xong mới báo bản sao (`POST /api/handoff/ack`).
 Lên **ONLINE** khi mọi bản sao trả lời, không bản nào còn lượt PENDING và không bản nào còn nhận ghi hộ (`accepting`:
 kết luận của bản sao đó vẫn là OFFLINE). Hết 60 giây mà vẫn có bản sao không gọi được thì tự ONLINE kèm cảnh báo
-`incomplete`. Đang ONLINE mà một bản sao gọi được có PENDING hoặc còn `accepting` thì quay lại RECOVERING; lượt bán chỉ
+`incomplete`. Đang ONLINE thì chỉ quay lại RECOVERING khi một bản sao gọi được có lượt PENDING; `accepting` một mình
+không đủ (vòng 11: sau `heal` hay `unpause`, đa số còn kết luận OFFLINE vài giây trong khi chi nhánh đã bán tại chỗ;
+chặn thêm không thêm bảo đảm nào). Lượt ghi hộ tới sau lần kéo đó được áp ở lần kéo kế tiếp, sau các lượt bán mới,
+theo cùng luật (như ngoại lệ `incomplete`, mục 6). Lượt bán chỉ
 được nhận khi luồng phục hồi đã chạy trong 10 giây gần nhất (chặn lượt bán chen vào ngay sau `docker unpause`).
 RECOVERING là cờ chi nhánh tự báo trong heartbeat (`recovering`), tách khỏi ONLINE/SUSPECT/OFFLINE theo timeout:
 kết luận đa số (PT-13) không đổi.
@@ -427,10 +430,19 @@ Bảng "có HA không, ở tầng nào, phát hiện và phục hồi sau bao l�
   gọi được thì sau 60 giây tự ONLINE kèm cảnh báo `incomplete` (POS, dashboard), để một bản sao chết không làm quầy
   dừng mãi. Ghi hộ còn nằm ở bản sao đó (nếu có) được áp muộn khi gọi lại được, nghĩa là sau các lượt bán mới; có thể
   bị REJECTED. Chờ mãi thì đúng hơn nhưng quầy dừng theo bản sao.
+  **Ngoại lệ thứ hai: ghi hộ tới sau khi chi nhánh đã ONLINE** (vòng 11). Sau `heal` hay `unpause`, đa số còn kết luận
+  OFFLINE vài giây; chi nhánh đang ONLINE không chờ hết khoảng đó (chỉ quay lại RECOVERING khi thấy lượt PENDING), nên
+  một lượt ghi hộ lọt vào bản sao lúc này (POS chưa kịp thấy chi nhánh trả lời, lượt đang bay) được áp ở lần kéo kế
+  tiếp, sau các lượt bán mới. Đo ở K14 (`docs/tests.md` mục 3): 7 lượt lọt trong 2,3 giây đầu sau `unpause`, mỗi lượt
+  được áp 1,7–1,9 giây sau khi lọt, 2 lượt bán tại chỗ chen trước. Luật cũ (chờ hết `accepting`) cũng không kín:
+  `query_handoff` đọc `pending` rồi mới tính kết luận, nên một `store_handoff` commit đúng lúc giữa hai lần đọc vẫn
+  lọt; luật mới chỉ nới cửa sổ đó từ gần 0 lên ~4 giây (một chu kỳ kéo, 2 giây, cộng timeout gọi bản sao, 2 giây). Lượt
+  lọt vẫn áp đúng một lần qua đường bán hàng (`request_id`, `UPDATE` có điều kiện); thiếu hàng thì REJECTED và hiện ra.
 - **Chỉ POS mở qua cổng vào mới ghi hộ được**: mở thẳng chi nhánh (`:8001`) thì chi nhánh chết là không mở được trang.
-  Khởi động lại (cả `docker pause`/`unpause`, `make heal` sau khi đa số đã kết luận OFFLINE) thì chi nhánh ở
-  RECOVERING vài giây tới khi mọi bản sao thôi kết luận OFFLINE, kể cả khi không có ghi hộ nào (đo ở `docs/demo.md`
-  K4, K14). Trạng thái phục hồi nằm trong bộ nhớ `branch_api`: chỉ `branch_db` chết còn `branch_api` sống thì chi
+  Khởi động lại (`docker start` sau khi sập) thì chi nhánh ở RECOVERING vài giây tới khi mọi bản sao thôi kết luận
+  OFFLINE, kể cả khi không có ghi hộ nào (đo ở `docs/demo.md` K14, K15). Từ vòng 11, `make heal` và `docker unpause`
+  không còn chặn quầy khi không có ghi hộ (chi nhánh vẫn ONLINE trong bộ nhớ, `accepting` một mình không kéo về
+  RECOVERING). Trạng thái phục hồi nằm trong bộ nhớ `branch_api`: chỉ `branch_db` chết còn `branch_api` sống thì chi
   nhánh phát hiện ghi hộ trong lần kéo kế tiếp (≤ 2 giây), không có kịch bản riêng.
 - **Cảnh báo và nhật ký sự cố tính ở trình duyệt** (vòng 6b, danh mục ở `docs/demo.md` mục 5, "Danh mục cảnh
   báo"). Mốc "từ" lấy từ server khi có, không thì là lúc trang thấy lần đầu (ghi "~"). Nhật ký lưu `localStorage`: mỗi
@@ -502,7 +514,7 @@ dòng ở đây trước khi code.
 | PT-11 | Mất đa số broker không làm dừng bán; trạng thái "đồng bộ dừng" phải hiện trên POS và dashboard | `record_relay_result` (`relay_status`), `record_broker_check` (`sink_stats`), `web/pos.html`, `web/dashboard.html` |
 | PT-12 | Ở chế độ đồng bộ (`make sync-mode MODE=sync`: `synchronous_standby_names='*'`, `synchronous_commit=on`), lượt bán chỉ báo thành công khi standby đã nhận và ghi xuống đĩa WAL của nó; mất primary rồi promote standby thì không mất lượt bán nào đã báo thành công. Mặc định là bất đồng bộ (giữ PT-01: standby chết quầy vẫn bán), khi đó RPO > 0 (mục 6) | cấu hình Postgres (`scripts/db.sh sync-mode`); chứng minh bằng `scripts/k10.sh verify` (K10a); lượt bán lỗi giữa chừng trả 503 `db_unavailable` và POS giữ `request_id` (PT-08) |
 | PT-13 | Một chi nhánh chỉ bị coi là OFFLINE khi đa số bản sao, tính trên **tổng số bản sao cấu hình** (2/3), cùng thấy OFFLINE; góc nhìn thiếu hoặc cũ quá 15 giây không tính là OFFLINE. Một bản sao mất liên lạc riêng lẻ chỉ đổi góc nhìn của chính nó | `branch_state`, `majority_state`, `query_nodes` (`api/services/replica.py`); góc nhìn bản sao khác kéo qua `GET /api/views` (`view_loop` trong `api/workers/gossip.py`), lưu ở `peer_view` |
-| PT-14 | Mỗi lượt ghi hộ được áp vào chi nhánh **đúng một lần**, theo thứ tự ghi hộ (thứ tự bản sao trong `REPLICA_URLS`, rồi `handoff_id`), **trước khi** chi nhánh nhận lượt bán mới; lượt không áp được thì REJECTED và hiện ra (POS, dashboard), không mất lặng lẽ. Ngoại lệ duy nhất: hết 60 giây (`RECOVERY_TIMEOUT_S`) mà vẫn có bản sao không gọi được thì chi nhánh lên ONLINE kèm cảnh báo `incomplete`; ghi hộ còn ở bản sao đó được áp muộn khi gọi lại được, theo cùng luật (mục 6) | `require_online`, `next_recovery_state`, `collect_handoffs`, `apply_handoffs`, `recovery_once` (`api/services/branch.py`), gọi từ `api/workers/recovery.py`; `store_handoff`, `record_handoff_ack` (`api/services/replica.py`) |
+| PT-14 | Mỗi lượt ghi hộ được áp vào chi nhánh **đúng một lần**, theo thứ tự ghi hộ (thứ tự bản sao trong `REPLICA_URLS`, rồi `handoff_id`); lượt có ở một bản sao gọi được lúc luồng phục hồi kéo được áp **trước khi** chi nhánh nhận lượt bán mới; lượt không áp được thì REJECTED và hiện ra (POS, dashboard), không mất lặng lẽ. Chi nhánh khởi động lại (RECOVERING) còn chờ tới khi không bản sao nào nhận ghi hộ (`accepting`); chi nhánh đang ONLINE chỉ quay lại RECOVERING khi thấy lượt PENDING. Áp muộn (sau lượt bán mới, theo cùng luật) chỉ trong hai trường hợp: hết 60 giây (`RECOVERY_TIMEOUT_S`) mà vẫn có bản sao không gọi được thì lên ONLINE kèm `incomplete`; lượt tới bản sao sau lần kéo cuối trong lúc chi nhánh đang ONLINE (vừa `heal`, vừa `unpause`: đa số còn kết luận OFFLINE vài giây) được áp ở lần kéo kế tiếp (mục 6) | `require_online`, `next_recovery_state`, `collect_handoffs`, `apply_handoffs`, `recovery_once` (`api/services/branch.py`), gọi từ `api/workers/recovery.py`; `store_handoff`, `record_handoff_ack` (`api/services/replica.py`) |
 | PT-16 | Điều chuyển hàng (Saga biên đạo, vòng 10). **Tổng tồn toàn chuỗi** của một mã (Σ tồn tại chi nhánh + đang đi đường, với đang đi đường = Σ`transfer_out_total` − Σ`transfer_in_total`) **bảo toàn qua điều chuyển** ở mọi bản sao, nhận theo thứ tự nào, qua kênh nào: hàng không mất, không nhân đôi. **Mỗi bước áp đúng một lần**: xuất, nhận dùng `UPDATE` có điều kiện trạng thái và `request_id` `<transfer_id>:OUT` / `:IN`, gửi lại không trừ hay cộng thêm; áp bản ghi từ topic lũy đẳng. **Trạng thái phiếu chỉ đi tới**: `REQUESTED` < `SHIPPED` < `RECEIVED`; `CANCELLED` chỉ từ `REQUESTED`. **Sau khi xuất không huỷ được**: chỉ CSDL CN nguồn quyết xuất hay huỷ (kể cả quá hạn), bằng MỘT câu `UPDATE ... WHERE status = 'REQUESTED'`; chạy đua thì đúng một bên thắng | `ship_transfer`, `receive_transfer`, `apply_transfer`, `expire_transfers`, `relay_transfers` (`api/services/branch.py`); `apply_transfer`, `request_cancel`, `merge_cells`, `query_inventory` (`api/services/replica.py`); `catalog_loop` (`api/workers/catalog.py`) |
 | PT-15 | Danh mục và giá chỉ có **một nguồn ghi**: topic compacted `catalog` (một phân hoạch, khoá = mã hàng). Phiên bản của một bản ghi = offset + 1, do leader Raft của phân hoạch cấp, không dùng đồng hồ; hai bản sao cùng nhận thao tác sửa thì bản ghi vào log sau thắng (LWW theo từng mặt hàng). Mỗi node (chi nhánh, bản sao) áp theo phiên bản tăng dần: chỉ ghi đè khi phiên bản **lớn hơn**, nên áp lại hay nhận lệch thứ tự không đổi kết quả. Lượt bán, kể cả ghi hộ, ghi **giá tại thời điểm bán** (`stock_movement.unit_price`, trường sự kiện `unit_price`, `handoff.unit_price` do bản sao chốt lúc nhận); đổi giá sau không sửa phiếu đã có | `apply_catalog` (`api/services/branch.py`, `api/services/replica.py`), gọi từ `api/workers/catalog.py`; `publish_catalog` (`api/services/replica.py`); `_change_stock`, `store_handoff` |
 

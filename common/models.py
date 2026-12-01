@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class StockChange(BaseModel):
@@ -37,12 +37,15 @@ class MovementEvent(BaseModel):
     branch_id: int = Field(gt=0)
     movement_id: int = Field(gt=0)
     product_id: int = Field(gt=0)
-    move_type: Literal["INIT", "SALE", "RECEIPT"]
+    move_type: Literal["INIT", "SALE", "RECEIPT", "TRANSFER_OUT", "TRANSFER_IN"]
     qty_delta: int
     qty_after: int = Field(ge=0)
     node_time: datetime
-    # Giá lúc bán (vòng 9, PT-15), đồng; chỉ SALE có, INIT/RECEIPT là null
+    # Giá lúc bán (vòng 9, PT-15), đồng; chỉ SALE có, INIT/RECEIPT/TRANSFER_* là null
     unit_price: int | None = Field(default=None, ge=0, strict=True)
+    # Bộ đếm điều chuyển của dòng tồn ngay sau biến động (vòng 10, PT-16); thiếu thì 0
+    transfer_out_total: int = Field(default=0, ge=0)
+    transfer_in_total: int = Field(default=0, ge=0)
 
 
 class SnapshotCell(BaseModel):
@@ -52,6 +55,9 @@ class SnapshotCell(BaseModel):
     qty_on_hand: int = Field(ge=0)
     last_movement: int = Field(gt=0)
     node_time: datetime | None = None
+    # Bộ đếm điều chuyển của ô (vòng 10, PT-16): đi cùng qty_on_hand qua gossip, đối soát
+    transfer_out_total: int = Field(default=0, ge=0)
+    transfer_in_total: int = Field(default=0, ge=0)
 
 
 class BranchView(BaseModel):
@@ -108,3 +114,30 @@ class CatalogRecord(CatalogChange):
     """Giá trị một thông điệp trên topic `catalog` (khoá = mã hàng). Phiên bản = offset + 1, không nằm trong JSON.
     Dữ liệu đọc từ Redpanda: kiểm trước khi áp."""
     product_id: int = Field(gt=0)
+
+
+TRANSFER_ID = r"^[A-Za-z0-9_-]{1,64}$"  # dashboard sinh; dùng làm khoá topic và request_id '<id>:OUT'
+
+
+class TransferRequest(BaseModel):
+    """Body của PUT /api/transfer/{transfer_id} (vòng 10, PT-16): trụ sở tạo phiếu điều chuyển. Số nguyên, strict."""
+    from_branch: int = Field(gt=0, strict=True)
+    to_branch: int = Field(gt=0, strict=True)
+    product_id: int = Field(gt=0, strict=True)
+    qty: int = Field(gt=0, le=1000, strict=True)
+    # Hạn xuất (giây), CN nguồn tự đếm bằng đồng hồ CSDL của nó từ lúc nhận phiếu; quá hạn chưa xuất thì tự huỷ
+    expire_s: int = Field(default=600, ge=10, le=86400, strict=True)
+
+    @model_validator(mode="after")
+    def _two_branches(self):
+        if self.from_branch == self.to_branch:
+            raise ValueError("CN nguồn và CN đích phải khác nhau")
+        return self
+
+
+class TransferRecord(TransferRequest):
+    """Giá trị một thông điệp trên topic `transfer` (khoá = transfer_id): một BƯỚC của phiếu, không phải trạng thái đầy
+    đủ (topic không compact). Dữ liệu đọc từ Redpanda: kiểm trước khi áp."""
+    transfer_id: str = Field(pattern=TRANSFER_ID)
+    step: Literal["REQUESTED", "CANCEL_REQUESTED", "SHIPPED", "CANCELLED", "RECEIVED"]
+    reason: Literal["cancelled", "expired"] | None = None

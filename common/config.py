@@ -15,6 +15,8 @@ TOPIC = "inventory.movement"
 # Danh mục và giá (vòng 9, PT-15): topic compacted, MỘT phân hoạch (mọi thay đổi xếp một hàng), khoá = mã hàng.
 # Phiên bản của một bản ghi = offset + 1 (leader Raft cấp, không dùng đồng hồ); 0 = danh mục nền db/product.sql.
 CATALOG_TOPIC = "catalog"
+# Điều chuyển (vòng 10, PT-16): MỘT phân hoạch (mọi bước xếp một hàng), không compact, giữ vô hạn; khoá = transfer_id
+TRANSFER_TOPIC = "transfer"
 # Doanh thu "trong ngày" gom theo ngày của node_time (giờ chi nhánh ghi lượt bán) ở múi giờ này. Chỉ để gom nhóm.
 REVENUE_TZ = "Asia/Ho_Chi_Minh"
 

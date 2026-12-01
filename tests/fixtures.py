@@ -232,3 +232,55 @@ def event_log_row(branch_id: int, movement_id: int) -> dict | None:
             "SELECT product_id, move_type, qty_delta, unit_price FROM event_log WHERE branch_id = %s AND movement_id = %s",
             (branch_id, movement_id),
         ).fetchone()
+
+
+# ---------------------------------------------------------------------------
+# Điều chuyển (vòng 10, PT-16)
+# ---------------------------------------------------------------------------
+def transfer_record(step: str, transfer_id: str = "t1", *, from_branch: int = 1, to_branch: int = 2,
+                    product_id: int = 2, qty: int = 5, expire_s: int = 600, reason: str | None = None) -> dict:
+    """Giá trị một thông điệp topic `transfer` (docs/api.md mục 3): một bước của phiếu. Test chi nhánh có BRANCH_ID 1:
+    mặc định chi nhánh là CN nguồn; to_branch=1 thì là CN đích."""
+    return {"transfer_id": transfer_id, "step": step, "from_branch": from_branch, "to_branch": to_branch,
+            "product_id": product_id, "qty": qty, "expire_s": expire_s, "reason": reason}
+
+
+def transfer_row(transfer_id: str, table: str = "transfer") -> dict | None:
+    """Dòng phiếu ở chi nhánh (`transfer`) hoặc bản sao (`transfer_snapshot`)."""
+    with pool.connection() as conn:
+        return conn.execute(f"SELECT * FROM {table} WHERE transfer_id = %s", (transfer_id,)).fetchone()
+
+
+def progress(topic: str = "transfer") -> int | None:
+    with pool.connection() as conn:
+        r = conn.execute("SELECT next_offset FROM topic_progress WHERE topic = %s", (topic,)).fetchone()
+    return r["next_offset"] if r else None
+
+
+def age_transfer(transfer_id: str, seconds: int) -> None:
+    """Lùi mốc chi nhánh nhận phiếu (seen_at) về `seconds` giây trước (giờ CSDL): dựng tình huống quá hạn, không sleep."""
+    with pool.connection() as conn:
+        conn.execute("UPDATE transfer SET seen_at = now() - make_interval(secs => %s) WHERE transfer_id = %s",
+                     (seconds, transfer_id))
+
+
+def stock_row(product_id: int) -> dict:
+    """Tồn chi nhánh kèm hai bộ đếm điều chuyển."""
+    with pool.connection() as conn:
+        return conn.execute(
+            "SELECT qty_on_hand, transfer_out_total, transfer_in_total FROM inventory WHERE product_id = %s",
+            (product_id,),
+        ).fetchone()
+
+
+def transfer_event(movement_id: int, qty_after: int, out_total: int = 0, in_total: int = 0, *, branch_id: int = 2,
+                   product_id: int = 2, move_type: str = "SALE", qty_delta: int = -1) -> dict:
+    """Sự kiện kèm bộ đếm điều chuyển của dòng tồn (vòng 10)."""
+    return event(movement_id, qty_after, branch_id=branch_id, product_id=product_id, move_type=move_type,
+                 qty_delta=qty_delta) | {"transfer_out_total": out_total, "transfer_in_total": in_total}
+
+
+def chain_total(product_id: int, inventory: list[dict]) -> tuple[int, int]:
+    """(total, in_transit) của một mã trong kết quả query_inventory."""
+    p = next(p for p in inventory if p["product_id"] == product_id)
+    return p["total"], p["in_transit"]

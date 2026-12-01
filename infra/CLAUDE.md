@@ -60,5 +60,7 @@
   `/repo`). Dùng qua `make test`.
 - Không ghi IP thật hay mật khẩu vào file được commit; `.env`, `infra/env/local-secrets.env`, `backups/`, `.k10-*.log`
   đã nằm trong `.gitignore`.
+- Vòng 10: `topic-init` tạo thêm topic `transfer` (`-p 1`, `retention.ms=-1`, `write.caching=false`, KHÔNG compact: bản
+  ghi là một bước của phiếu). `make config` (`net.sh check`) kiểm cả bốn ý.
 
 Quy tắc chung xem CLAUDE.md ở gốc repo.

@@ -22,6 +22,7 @@ Tiến độ và thứ tự làm: [docs/plan.md](docs/plan.md).
 | Mất primary CSDL chi nhánh (vòng 7) | Mỗi node có standby (streaming replication); `make promote` fence primary cũ rồi nâng standby, chi nhánh tự nối sang qua chuỗi nhiều host. Chế độ đồng bộ: không mất lượt bán nào đã báo thành công (PT-12); mặc định bất đồng bộ (quầy không treo khi standby chết, RPO > 0) | K10a, K10b, K10c |
 | Phát hiện lỗi theo đa số | Mỗi bản sao tự đánh giá chi nhánh ONLINE → SUSPECT → OFFLINE theo tuổi heartbeat; chỉ kết luận OFFLINE khi 2/3 bản sao cùng thấy (PT-13) | K14 |
 | Danh mục và giá do trụ sở quản lý (vòng 9) | Trụ sở sửa danh mục ở tab Danh mục; bản sao đưa bản ghi lên topic compacted `catalog` (một nguồn ghi, phiên bản = offset); mọi chi nhánh, bản sao tự áp lũy đẳng; lượt bán ghi giá lúc bán; POS có tổng tiền, dashboard có doanh thu theo chi nhánh trong ngày; chi nhánh mất mạng bán bằng danh mục cũ rồi tự cập nhật (PT-15) | K16, K17 |
+| Điều chuyển hàng giữa chi nhánh, Saga biên đạo (vòng 10) | Dashboard gợi ý chuyển từ chi nhánh thừa sang chi nhánh thiếu, tạo phiếu qua bản sao (topic `transfer`); CN nguồn bấm Xuất, CN đích bấm Nhận ở POS, mỗi bước một transaction cục bộ; huỷ hoặc quá hạn trước khi xuất thì bù, đã xuất thì không huỷ được; tồn toàn chuỗi (tại chi nhánh + đang đi đường) không đổi trong lúc chuyển, kể cả khi CN đích mất mạng (PT-16) | K18, K19, K20 |
 | Thông điệp hỏng không làm dừng đồng bộ (vòng 8) | Sink ghi thông điệp hỏng vào bảng `dead_letter` rồi commit qua; lỗi CSDL tạm thời thì đọc lại đúng offset (PT-06); dashboard báo D-22 | `docs/demo.md` |
 
 Dashboard có **sơ đồ topology sống**: 3 node, mỗi node chi nhánh, broker, bản sao; cạnh relay → cụm, cụm → sink,
@@ -35,13 +36,13 @@ Mọi máy chạy cùng một file compose; máy nào chạy gì do file `.env` 
 |---|---|---|---|
 | `branch_db` | | mọi máy | PostgreSQL của chi nhánh: tồn, sổ cái, outbox. Lần đầu là primary |
 | `branch_db_standby` | | mọi máy | Standby của CSDL chi nhánh (vòng 7). Tên service không còn là vai trò sau `make promote`: xem `make db-status` |
-| `branch_api` | 8001 | mọi máy | FastAPI `ROLE=branch`: màn hình POS, bán, nhập (giá lúc bán); gửi heartbeat; khởi động ở RECOVERING, tự kéo ghi hộ từ các bản sao; luồng nền áp danh mục từ topic `catalog` |
-| `relay` | | mọi máy | Đẩy outbox lên cụm Redpanda, ghi trạng thái gửi cho POS |
+| `branch_api` | 8001 | mọi máy | FastAPI `ROLE=branch`: màn hình POS, bán, nhập (giá lúc bán), xuất / nhận điều chuyển; gửi heartbeat; khởi động ở RECOVERING, tự kéo ghi hộ từ các bản sao; luồng nền áp danh mục từ topic `catalog`, phiếu điều chuyển từ topic `transfer`, tự huỷ phiếu quá hạn |
+| `relay` | | mọi máy | Đẩy outbox lên cụm Redpanda (và bước điều chuyển của chi nhánh lên topic `transfer`, vòng 10), ghi trạng thái gửi cho POS |
 | `replica_db` | | mọi máy | PostgreSQL của bản sao: bảng tồn toàn chuỗi dựng từ sự kiện |
-| `replica_api` | 8000 | mọi máy | FastAPI `ROLE=replica`: dashboard (doanh thu, tab Danh mục), nhận heartbeat; gossip với bản sao khác, đối soát với chi nhánh khi mất broker; đưa thay đổi danh mục lên topic `catalog` và tự áp |
+| `replica_api` | 8000 | mọi máy | FastAPI `ROLE=replica`: dashboard (doanh thu, tab Danh mục, Điều chuyển), nhận heartbeat; gossip với bản sao khác, đối soát với chi nhánh khi mất broker; đưa thay đổi danh mục lên topic `catalog`, lệnh tạo / huỷ phiếu lên topic `transfer`, và tự áp |
 | `sink` | | mọi máy | Đọc Redpanda, áp sự kiện vào `replica_db`; kiểm broker mỗi 5 giây cho dashboard |
 | `redpanda` | 19092, 33145 | mọi máy | Một broker (tương thích Kafka); ba máy thành cụm 3 broker, topic RF=3 |
-| `topic-init` | | máy A | Tạo topic `inventory.movement` và `catalog` (compacted, vòng 9) một lần khi cụm đủ broker, rồi thoát |
+| `topic-init` | | máy A | Tạo topic `inventory.movement`, `catalog` (compacted, vòng 9) và `transfer` (1 phân hoạch, giữ vô hạn, vòng 10) một lần khi cụm đủ broker, rồi thoát |
 | `console` | 8080 | máy A | Redpanda Console: xem topic, từng sự kiện |
 | `nginx` | 80 | mọi máy | Cổng vào (một máy: A 80, B 8012, C 8022), chia tải các bản sao, tới POS mọi chi nhánh |
 
@@ -69,7 +70,8 @@ Cần Docker Desktop và một mạng overlay (Tailscale hoặc ZeroTier) nối 
 3. Trên máy bất kỳ mở http://localhost/ (dashboard qua cổng vào của máy đó), http://localhost:8001 (POS CN1 trên máy A).
    Lên từ bản trước vòng 5: `make reset` một lần trên mọi máy (bảng mới `peer_view`).
    Lên từ bản trước vòng 9: `make reset` (một máy: `make local-reset`) một lần, vì schema danh mục, giá đổi và có topic
-   `catalog` mới.
+   `catalog` mới. Lên từ bản trước vòng 10: cũng `make reset` / `make local-reset` một lần (bảng `transfer`, bộ đếm điều
+   chuyển trong tồn, topic `transfer`).
 
 | Lệnh | Việc làm |
 |---|---|

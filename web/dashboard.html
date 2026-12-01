@@ -149,17 +149,20 @@
   #inv-search:focus-visible, .filters input[type=checkbox]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .filters label { display: inline-flex; gap: .35rem; align-items: center; color: var(--muted); font-size: .9rem; cursor: pointer; }
 
-  /* ---------- Danh mục (vòng 9) ---------- */
-  #cat-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .7rem; align-items: end; }
-  #cat-form label { display: grid; gap: .25rem; font-size: .82rem; color: var(--muted); }
+  /* ---------- Danh mục (vòng 9), điều chuyển (vòng 10) ---------- */
+  #cat-form, #tr-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .7rem; align-items: end; }
+  #cat-form label, #tr-form label { display: grid; gap: .25rem; font-size: .82rem; color: var(--muted); }
   #cat-form label.check { display: flex; align-items: center; gap: .4rem; }
-  #cat-form input[type=text], #cat-form input[type=number] { font: inherit; padding: .4rem .6rem; border: 1px solid var(--rule); border-radius: 8px; min-width: 0; }
-  #cat-form input:focus-visible, #cat-table button:focus-visible, #cat-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  #cat-form button, #cat-table button { font: inherit; font-size: .85rem; font-weight: 600; padding: .4rem .8rem; border-radius: 8px;
+  #cat-form input[type=text], #cat-form input[type=number], #tr-form input, #tr-form select { font: inherit; padding: .4rem .6rem; border: 1px solid var(--rule); border-radius: 8px; min-width: 0; background: var(--card); }
+  #cat-form input:focus-visible, #cat-table button:focus-visible, #cat-form button:focus-visible,
+  #tr-form :focus-visible, #tr-table button:focus-visible, #lowstock button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #cat-form button, #cat-table button, #tr-form button, #tr-table button, #lowstock button { font: inherit; font-size: .85rem; font-weight: 600; padding: .4rem .8rem; border-radius: 8px;
     border: 1px solid var(--rule); background: var(--card); cursor: pointer; }
-  #cat-form button[type=submit] { background: var(--accent); border-color: var(--accent); color: #fff; }
-  #cat-msg { margin: .6rem 0 0; font-size: .9rem; min-height: 1.2rem; }
-  #cat-msg.ok { color: var(--ok); } #cat-msg.err { color: var(--alert); }
+  #lowstock button { margin-top: .3rem; padding: .2rem .6rem; font-size: .8rem; white-space: nowrap; }
+  #cat-form button[type=submit], #tr-form button[type=submit] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #cat-msg, #tr-msg { margin: .6rem 0 0; font-size: .9rem; min-height: 1.2rem; }
+  #cat-msg.ok, #tr-msg.ok { color: var(--ok); } #cat-msg.err, #tr-msg.err { color: var(--alert); }
+  td.transit { color: var(--muted); }
   .tag-off { display: inline-block; margin-left: .3rem; font-size: .72rem; font-weight: 600; color: var(--alert);
              border: 1px solid currentColor; border-radius: 6px; padding: 0 .35rem; }
 
@@ -268,6 +271,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7M5 10v10h14V10"/></svg>Tổng quan<i class="dot" id="dot-tong-quan"></i></button>
     <button role="tab" id="tab-ton-kho" data-tab="ton-kho" aria-controls="panel-ton-kho">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10"/></svg>Tồn kho</button>
+    <button role="tab" id="tab-dieu-chuyen" data-tab="dieu-chuyen" aria-controls="panel-dieu-chuyen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>Điều chuyển<i class="dot" id="dot-dieu-chuyen"></i></button>
     <button role="tab" id="tab-danh-muc" data-tab="danh-muc" aria-controls="panel-danh-muc">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h9l7 7-9 9-7-7V4z"/><path d="M8.5 8.5h.01"/></svg>Danh mục<i class="dot" id="dot-danh-muc"></i></button>
     <button role="tab" id="tab-su-kien" data-tab="su-kien" aria-controls="panel-su-kien">
@@ -323,6 +328,29 @@
         <span id="inv-count"></span>
       </div>
       <div class="table-wrap"><table id="inv"></table></div>
+    </div>
+  </section>
+
+  <!-- ================= Điều chuyển (vòng 10, PT-16, Saga biên đạo) ================= -->
+  <section id="panel-dieu-chuyen" role="tabpanel" aria-labelledby="tab-dieu-chuyen" class="stack" hidden>
+    <div class="page-head"><h1>Điều chuyển hàng</h1><span>CN nguồn quyết xuất hoặc huỷ, CN đích quyết nhận; trụ sở chỉ tạo và yêu cầu huỷ</span></div>
+    <div class="card">
+      <div class="card-head"><h2>Tạo phiếu</h2><span>gửi lên topic transfer; CN nguồn thấy phiếu cần xuất trong vài giây</span></div>
+      <div class="card-body">
+        <form id="tr-form" autocomplete="off">
+          <label>Từ chi nhánh<select id="tr-from"></select></label>
+          <label>Tới chi nhánh<select id="tr-to"></select></label>
+          <label>Mặt hàng<select id="tr-product"></select></label>
+          <label>Số lượng<input type="number" id="tr-qty" min="1" max="1000" step="1" required></label>
+          <label>Hạn xuất (giây)<input type="number" id="tr-expire" min="10" max="86400" step="1" value="600" required></label>
+          <button type="submit">Tạo phiếu</button>
+        </form>
+        <p id="tr-msg" role="status"></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Phiếu điều chuyển</h2><span id="tr-count"></span></div>
+      <div class="table-wrap"><table id="tr-table"></table></div>
     </div>
   </section>
 
@@ -468,8 +496,9 @@ async function fetchWithTimeout(url, ms) {
 }
 const orNull = (p) => p.catch(() => null);
 // Sửa danh mục (vòng 9): PUT lũy đẳng (trạng thái đầy đủ), qua cổng đang dùng như mọi lời gọi khác
-async function putJSON(u, body) {
-  const r = await fetch(url(u), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const putJSON = (u, body) => sendJSON("PUT", u, body);
+async function sendJSON(method, u, body) {
+  const r = await fetch(url(u), { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(`${u} trả về ${r.status}`), { status: r.status, data });
   return data;
@@ -491,6 +520,35 @@ const latestCatalog = (version, digests = {}) => Math.max(version ?? 0, ...Objec
 const catalogLag = (nodes, latest) => nodes.filter((n) => n.catalog_version != null && n.catalog_version < latest)
   .map((n) => ({ branch_id: n.branch_id, version: n.catalog_version }));
 
+// ---------------------------------------------------------------------------
+// Điều chuyển (vòng 10, PT-16). Hàm thuần: selftest.
+// ---------------------------------------------------------------------------
+const TRANSFER_STUCK_S = 60;       // D-25: đã xuất mà chưa nhận quá chừng này (số cho demo)
+const TRANSFER_EXPIRED_S = 300;    // D-26: phiếu quá hạn tự huỷ, vàng 5 phút
+// Gợi ý: ô dưới ngưỡng, chưa có phiếu đang mở tới đó cùng mã; nguồn là chi nhánh thừa nhiều nhất (giữ lại gấp đôi
+// ngưỡng); số lượng = đủ đưa CN thiếu lên gấp đôi ngưỡng, không quá phần thừa, không quá 1000.
+function suggestTransfers(inventory, transfers = []) {
+  const open = new Set(transfers.filter((t) => t.status === "REQUESTED" || t.status === "SHIPPED").map((t) => `${t.product_id}:${t.to_branch}`));
+  return inventory.flatMap((p) => Object.entries(p.by_branch)
+    .filter(([b, c]) => c.below_reorder && !open.has(`${p.product_id}:${b}`))
+    .flatMap(([b, c]) => {
+      const src = Object.entries(p.by_branch).filter(([s]) => s !== b)
+        .map(([s, x]) => ({ from: Number(s), spare: x.qty - 2 * p.reorder_point })).sort((x, y) => y.spare - x.spare)[0];
+      const qty = src ? Math.min(2 * p.reorder_point - c.qty, src.spare, 1000) : 0;
+      return qty >= 1 ? [{ product_id: p.product_id, name: p.name, unit: p.unit, from: src.from, to: Number(b), qty }] : [];
+    }));
+}
+function transferText(t) {
+  if (t.status === "REQUESTED") return { s: "warn", text: `Chờ CN${t.from_branch} xuất` + (t.cancel_requested ? " · đã yêu cầu huỷ" : "") };
+  if (t.status === "SHIPPED") return { s: "warn", text: `Đang đi đường, chờ CN${t.to_branch} nhận` };
+  if (t.status === "RECEIVED") return { s: "ok", text: `CN${t.to_branch} đã nhận` };
+  return { s: "", text: t.reason === "expired" ? `Quá hạn, CN${t.from_branch} tự huỷ (chưa xuất)` : "Đã huỷ (chưa xuất)" };
+}
+const dur = (s) => (s < 60 ? `${s} giây` : `${Math.floor(s / 60)} phút`);
+const shortId = (id) => id.slice(0, 8);
+// transfer_id: chữ, số, '-' (khớp TRANSFER_ID ở server); crypto.randomUUID chỉ có trên localhost/https nên có dự phòng
+const newTransferId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
 const clock = (ts) => new Date(ts).toLocaleTimeString("vi-VN", { hour12: false });
 // Giờ kèm ngày khi không phải hôm nay (dữ liệu demo có thể nằm từ hôm trước)
 const when = (ts) => new Date(ts).toDateString() === new Date().toDateString() ? clock(ts)
@@ -503,7 +561,7 @@ const worse = (a, b) => (WORSE[b] > WORSE[a] ? b : a);
 // ---------------------------------------------------------------------------
 // Tab ở thanh bên. Tab đang mở nằm trong #hash để tải lại trang vẫn giữ.
 // ---------------------------------------------------------------------------
-const TABS = ["tong-quan", "ton-kho", "danh-muc", "su-kien", "he-thong"];
+const TABS = ["tong-quan", "ton-kho", "dieu-chuyen", "danh-muc", "su-kien", "he-thong"];
 function showTab(id, focus) {
   if (!TABS.includes(id)) id = TABS[0];
   for (const t of TABS) {
@@ -706,11 +764,12 @@ function setKpi(id, value, sub, s = "") {
 }
 function renderKpis(view, sync) {
   const total = view.inventory.reduce((s, p) => s + p.total, 0);
+  const transit = view.inventory.reduce((s, p) => s + (p.in_transit ?? 0), 0);
   const lows = view.inventory.flatMap((p) => Object.values(p.by_branch)).filter((c) => c.below_reorder).length;
   // Theo kết luận đa số (PT-13): nghi ngờ vẫn tính là hoạt động, chỉ OFFLINE mới trừ
   const off = view.nodes.filter((n) => n.verdict === "OFFLINE");
   const sus = view.nodes.filter((n) => n.verdict === "SUSPECT");
-  setKpi("kpi-total", fmtN(total), `${view.inventory.length} mặt hàng, ${view.nodes.length} chi nhánh`);
+  setKpi("kpi-total", fmtN(total), `gồm ${fmtN(transit)} đang đi đường · ${view.inventory.length} mặt hàng, ${view.nodes.length} chi nhánh`);
   setKpi("kpi-low", fmtN(lows), lows ? "ô (chi nhánh, mặt hàng) dưới ngưỡng" : "không có mặt hàng dưới ngưỡng", lows ? "warn" : "");
   setKpi("kpi-alive", `${view.nodes.length - off.length}/${view.nodes.length}`,
          [...off.map((n) => `CN${n.branch_id} mất liên lạc`), ...sus.map((n) => `CN${n.branch_id} nghi ngờ`)].join(", ") || "đủ heartbeat",
@@ -720,8 +779,11 @@ function renderKpis(view, sync) {
   setKpi("kpi-revenue", money(rev.amount), `${rev.sales} lượt bán, theo dữ liệu bản sao ${view.served_by} đã nhận`);
 }
 
-function renderLowStock(items, nodes) {
+let suggestions = [];
+function renderLowStock(items, nodes, transfers) {
   const alive = new Map(nodes.map((n) => [n.branch_id, n.alive]));
+  suggestions = suggestTransfers(items, transfers);
+  const sug = new Map(suggestions.map((s, i) => [`${s.product_id}:${s.to}`, i]));
   const rows = items.flatMap((p) => Object.entries(p.by_branch)
       .filter(([, c]) => c.below_reorder)
       .map(([b, c]) => ({ b: Number(b), p, c, ratio: c.qty / p.reorder_point })))
@@ -730,11 +792,15 @@ function renderLowStock(items, nodes) {
   document.getElementById("low-more").textContent = rows.length > 8 ? `và ${rows.length - 8} mục khác, xem tab Tồn kho` : "";
   document.getElementById("lowstock").innerHTML = rows.length
     ? `<thead><tr><th class="name">Chi nhánh</th><th class="name">Mặt hàng</th><th>Tồn / ngưỡng</th></tr></thead><tbody>` +
-      shownRows.map(({ b, p, c, ratio }) => `<tr style="--c:${color(b)}">
+      shownRows.map(({ b, p, c, ratio }) => {
+        const i = sug.get(`${p.product_id}:${b}`), s = suggestions[i];
+        return `<tr style="--c:${color(b)}">
         <td class="name"><span class="bname">CN${b}</span></td>
-        <td class="name">${esc(p.name)}${alive.get(b) === false ? ` <small class="muted">(số cũ)</small>` : ""}</td>
+        <td class="name">${esc(p.name)}${alive.get(b) === false ? ` <small class="muted">(số cũ)</small>` : ""}${s
+          ? `<br><button type="button" data-suggest="${i}" title="Gợi ý điều chuyển: CN${s.from} còn thừa (giữ lại gấp đôi ngưỡng); mở phiếu ở tab Điều chuyển">Chuyển ${s.qty} từ CN${s.from}</button>` : ""}</td>
         <td class="low">${c.qty} / ${p.reorder_point} ${esc(p.unit)}<span class="bar"><i style="width:${Math.round(Math.min(1, ratio) * 100)}%"></i></span></td>
-      </tr>`).join("") + `</tbody>`
+      </tr>`;
+      }).join("") + `</tbody>`
     : `<tbody><tr class="empty-row"><td>Mọi mặt hàng ở mọi chi nhánh đều trên ngưỡng đặt lại.</td></tr></tbody>`;
 }
 
@@ -755,7 +821,7 @@ function renderInventory(items, nodes) {
 
   const head = `<tr><th class="id">Mã</th><th class="name">Mặt hàng</th>` +
     branches.map((b) => `<th class="b" style="--c:${color(b)}">CN${b}${alive.get(b) === false ? "<small>số cũ</small>" : ""}</th>`).join("") +
-    `<th>Ngưỡng</th><th>Toàn chuỗi</th></tr>`;
+    `<th>Ngưỡng</th><th title="Đã xuất mà chưa nhận (PT-16)">Đang đi đường</th><th>Toàn chuỗi</th></tr>`;
 
   const body = rows.map((p) => {
     const cells = branches.map((b) => {
@@ -773,8 +839,9 @@ function renderInventory(items, nodes) {
       return `<td class="${cls}" title="${title}">${c.qty}${via}</td>`;
     }).join("");
     return `<tr><td class="id">${p.product_id}</td><td class="name">${esc(p.name)} <small class="muted">${esc(p.unit)}</small>${p.active === false ? `<span class="tag-off">Ngừng bán</span>` : ""}</td>${cells}` +
-           `<td class="muted">${p.reorder_point}</td><td class="total">${p.total}</td></tr>`;
-  }).join("") || `<tr class="empty-row"><td colspan="${branches.length + 4}">Không có mặt hàng khớp bộ lọc.</td></tr>`;
+           `<td class="muted">${p.reorder_point}</td><td class="transit" title="Σ đã xuất − Σ đã nhận; âm tạm thời khi bản sao nhận tin nhận trước tin xuất">${p.in_transit ? p.in_transit : "–"}</td>` +
+           `<td class="total" title="Tồn tại các chi nhánh cộng hàng đang đi đường">${p.total}</td></tr>`;
+  }).join("") || `<tr class="empty-row"><td colspan="${branches.length + 5}">Không có mặt hàng khớp bộ lọc.</td></tr>`;
 
   document.getElementById("inv").innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
   firstRender = false;
@@ -824,6 +891,78 @@ document.getElementById("cat-table").addEventListener("click", (ev) => {
   set("cat-id", c.product_id); set("cat-name", c.name); set("cat-unit", c.unit); set("cat-price", c.price); set("cat-reorder", c.reorder_point);
   document.getElementById("cat-active").checked = c.active;
   document.getElementById("cat-price").focus();
+});
+
+// ---------------------------------------------------------------------------
+// Điều chuyển (vòng 10): form tạo phiếu, bảng theo dõi, nút huỷ (chỉ khi còn chờ xuất)
+// ---------------------------------------------------------------------------
+let trData = [];
+function renderTransfers(view) {
+  trData = view.transfers || [];
+  const opt = (sel, items, keep) => {
+    const el = document.getElementById(sel), v = el.value;
+    el.innerHTML = items.map(([val, text]) => `<option value="${val}">${esc(text)}</option>`).join("");
+    if (keep && v) el.value = v;
+  };
+  const br = view.nodes.map((n) => [n.branch_id, `CN${n.branch_id}`]);
+  if (!document.getElementById("tr-form").contains(document.activeElement)) {   // đang chọn thì không vẽ lại
+    const fresh = !document.getElementById("tr-to").value;
+    opt("tr-from", br, true); opt("tr-to", br, true);
+    if (fresh && br.length > 1) document.getElementById("tr-to").value = br[1][0];   // mặc định hai chi nhánh khác nhau
+    opt("tr-product", (view.catalog || []).map((c) => [c.product_id, `${c.product_id} · ${c.name}`]), true);
+  }
+  const open = trData.filter((t) => t.status === "REQUESTED" || t.status === "SHIPPED");
+  const stuck = trData.filter((t) => t.status === "SHIPPED" && t.age_s >= TRANSFER_STUCK_S);
+  setDot("dieu-chuyen", stuck.length ? "warn" : "ok");
+  document.getElementById("tr-count").textContent = `${open.length} phiếu đang mở, ${trData.length} phiếu gần nhất (theo bản sao ${view.served_by})`;
+  document.getElementById("tr-table").innerHTML = trData.length
+    ? `<thead><tr><th class="id">Phiếu</th><th class="name">Mặt hàng</th><th>Từ → tới</th><th>SL</th><th class="name">Trạng thái</th><th>Bước gần nhất</th><th></th></tr></thead><tbody>` +
+      trData.map((t) => {
+        const st = transferText(t);
+        return `<tr><td class="id" title="${esc(t.transfer_id)}">${esc(shortId(t.transfer_id))}</td><td class="name">${esc(t.name)}</td>
+          <td>CN${t.from_branch} → CN${t.to_branch}</td><td>${t.qty}</td>
+          <td class="name ${st.s === "warn" && stuck.includes(t) ? "warn" : ""}">${esc(st.text)}</td><td class="muted">${dur(t.age_s)} trước</td>
+          <td>${t.status === "REQUESTED" && !t.cancel_requested ? `<button type="button" data-cancel="${esc(t.transfer_id)}">Huỷ</button>` : ""}</td></tr>`;
+      }).join("") + `</tbody>`
+    : `<tbody><tr class="empty-row"><td>Chưa có phiếu điều chuyển nào. Gợi ý nằm ở bảng "Cần đặt thêm hàng" (Tổng quan).</td></tr></tbody>`;
+}
+const trMsg = (text, ok) => { const m = document.getElementById("tr-msg"); m.textContent = text; m.className = ok ? "ok" : "err"; };
+document.getElementById("tr-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const n = (id) => Number(document.getElementById(id).value);
+  const body = { from_branch: n("tr-from"), to_branch: n("tr-to"), product_id: n("tr-product"), qty: n("tr-qty"), expire_s: n("tr-expire") };
+  if (body.from_branch === body.to_branch) return trMsg("CN nguồn và CN đích phải khác nhau.", false);
+  const id = newTransferId();
+  try {
+    const r = await putJSON(`api/transfer/${id}`, body);
+    trMsg(`Đã gửi phiếu ${shortId(id)} (qua bản sao ${r.node}). CN${body.from_branch} sẽ thấy phiếu cần xuất trong vài giây; ` +
+          `chưa xuất trong ${dur(body.expire_s)} thì tự huỷ.`, true);
+  } catch (e) {
+    trMsg(e.status === 422 ? "Dữ liệu không hợp lệ: số lượng 1–1000, hạn 10–86400 giây, hai chi nhánh khác nhau."
+      : e.status === 404 ? "Mặt hàng không có trong danh mục của bản sao này."
+      : e.status === 503 ? "Không đưa được lên Redpanda (có thể mất đa số broker). Chưa tạo phiếu; thử lại sau."
+      : `Không gửi được (${e.message}). Chưa tạo phiếu.`, false);
+  }
+});
+document.getElementById("tr-table").addEventListener("click", async (ev) => {
+  const id = ev.target.closest("button[data-cancel]")?.dataset.cancel;
+  if (!id) return;
+  try {
+    const r = await sendJSON("POST", `api/transfer/${encodeURIComponent(id)}/cancel`);
+    trMsg(`Đã gửi yêu cầu huỷ phiếu ${shortId(id)} (qua bản sao ${r.node}). CN nguồn quyết: nếu đã kịp xuất thì không huỷ.`, true);
+  } catch (e) {
+    trMsg(e.status === 409 ? `Phiếu ${shortId(id)} đã ${e.data?.detail?.status === "SHIPPED" ? "xuất (bước then chốt): không huỷ được, muốn trả thì tạo phiếu ngược" : "kết thúc"}.`
+      : e.status === 503 ? "Không đưa được lên Redpanda; thử lại sau." : `Không gửi được (${e.message}).`, false);
+  }
+});
+document.getElementById("lowstock").addEventListener("click", (ev) => {
+  const s = suggestions[ev.target.closest("button[data-suggest]")?.dataset.suggest];
+  if (!s) return;
+  const set = (id, v) => { document.getElementById(id).value = v; };
+  set("tr-from", s.from); set("tr-to", s.to); set("tr-product", s.product_id); set("tr-qty", s.qty);
+  trMsg(`Gợi ý: chuyển ${s.qty} ${s.unit} ${s.name} từ CN${s.from} sang CN${s.to}. Kiểm lại rồi bấm Tạo phiếu.`, true);
+  showTab("dieu-chuyen");
+  document.getElementById("tr-qty").focus();
 });
 
 let shownEvents = [];
@@ -1042,7 +1181,7 @@ const SEV = { warn: 1, bad: 2 };
 const CATALOG_STALE_S = 30;       // D-23: chi nhánh dùng danh mục cũ liên tục chừng này (vài giây sau khi đổi là bình thường)
 
 function alertsFrom(inp, now) {
-  const { direct, nodes = [], digests = {}, statuses = {}, gates, connError, lagging = {}, catalogVersion } = inp;
+  const { direct, nodes = [], digests = {}, statuses = {}, gates, connError, lagging = {}, catalogVersion, transfers = [] } = inp;
   const out = [];
   const add = (a) => out.push({ since: null, kids: [], kidIds: [], ...a });
   const t = (ts) => (ts ? Date.parse(ts) : null);
@@ -1176,6 +1315,16 @@ function alertsFrom(inp, now) {
   const dead = reach.filter(([, d]) => d.last_dead_letter_at && now - Date.parse(d.last_dead_letter_at) <= DEAD_LETTER_ALERT_S * 1000);
   if (dead.length) add({ id: "deadletter", s: "warn", since: minT(dead.map(([, d]) => t(d.last_dead_letter_at))),
     text: `Bản sao ${dead.map(([x]) => x).join(", ")} bỏ qua ${Math.max(...dead.map(([, d]) => d.dead_letters))} thông điệp hỏng trên Redpanda (dead_letter)` });
+  // D-25, D-26 (vòng 10, PT-16): age_s là giây từ bước gần nhất bản sao đang trả lời thấy (một đồng hồ, đếm thời gian chờ)
+  transfers.forEach((x) => {
+    const tag = `Phiếu ${shortId(x.transfer_id)}`, what = `${x.qty} ${x.name}`;
+    if (x.status === "SHIPPED" && x.age_s >= TRANSFER_STUCK_S)
+      add({ id: `transfer-stuck:${x.transfer_id}`, s: "warn", since: now - x.age_s * 1000, parent: `branch:${x.to_branch}`,
+            kid: `${tag.toLowerCase()} chưa nhận`, text: `${tag}: CN${x.from_branch} đã xuất ${dur(x.age_s)}, CN${x.to_branch} chưa nhận (${what})` });
+    if (x.status === "CANCELLED" && x.reason === "expired" && x.age_s <= TRANSFER_EXPIRED_S)
+      add({ id: `transfer-expired:${x.transfer_id}`, s: "warn", since: now - x.age_s * 1000, ttl: TRANSFER_EXPIRED_S * 1000,
+            text: `${tag} quá hạn, CN${x.from_branch} đã tự huỷ (chưa xuất ${what} cho CN${x.to_branch})` });
+  });
   // D-18: cổng vào (dò mỗi GATE_PROBE_S giây, hoặc trang vừa chuyển khỏi cổng đó); mốc do trang thấy
   Object.entries(gates?.down || {}).forEach(([g, at]) => add({ id: `gate:${g}`, s: "warn", since: at, approx: true,
     text: `Cổng vào ${hostOf(g)} không trả lời` + (g === gates.lost ? `, đã chuyển sang ${hostOf(gates.list[gates.cur])}` : "") }));
@@ -1512,7 +1661,8 @@ async function refresh() {
     if (cmp.accept) {
       shown = o;
       lagging.delete(o.served_by);
-      renderInventory(o.inventory, o.nodes); renderLowStock(o.inventory, o.nodes); renderEvents(o.events);
+      renderInventory(o.inventory, o.nodes); renderLowStock(o.inventory, o.nodes, o.transfers); renderEvents(o.events);
+      renderTransfers(o);
       renderSync(syncState(o.digest), o.digest);
       document.getElementById("updated").textContent = `cập nhật ${clock(Date.now())} · bản sao ${o.served_by}`;
     } else {
@@ -1539,7 +1689,7 @@ async function refresh() {
     direct: !peers, nodes: shown?.nodes ?? [], statuses: peers ? peers.statuses : {},
     digests: peers ? peers.digests : shown ? { [shown.served_by]: shown.digest } : {},
     gates: { list: gates, cur: gi, down: gateDown, lost: gateLost }, connError: connSince, lagging: Object.fromEntries(lagging),
-    catalogVersion: shown?.catalog_version,
+    catalogVersion: shown?.catalog_version, transfers: shown?.transfers ?? [],
   }, now), now);
   renderSysAlert(active, !peers && !!shown);
   renderIncidents();
@@ -1901,6 +2051,38 @@ function selftest() {
     const lost = (o) => dgx({ broker_ok: false, broker_lost_at: iso(30), brokers_up: null, ...o });
     const l = alertsFrom(inp({ digests: { A: lost({ catalog: { version: 4, failing_since: iso(25) } }), B: lost(), C: lost() } }), now);
     return l.length >= 1 && one(l, "cluster")?.kidIds.includes("catalog-read:A") && !one(l, "catalog-read:A");
+  });
+
+  // Vòng 10 (PT-16): gợi ý điều chuyển, chữ trạng thái phiếu, D-25, D-26
+  const cellq = (qty, rp) => ({ qty, below_reorder: qty < rp });
+  const inv = [{ product_id: 2, name: "Mì", unit: "gói", reorder_point: 50, by_branch: { 1: cellq(200, 50), 2: cellq(20, 50), 3: cellq(60, 50) } }];
+  T("gợi ý: CN2 thiếu, CN1 thừa nhiều nhất; đủ đưa CN2 lên gấp đôi ngưỡng", () =>
+    JSON.stringify(suggestTransfers(inv).map((s) => [s.from, s.to, s.qty])) === "[[1,2,80]]");
+  T("gợi ý: không quá phần thừa của nguồn (giữ lại gấp đôi ngưỡng)", () =>
+    suggestTransfers([{ ...inv[0], by_branch: { 1: cellq(130, 50), 2: cellq(20, 50) } }])[0].qty === 30);
+  T("gợi ý: không ai thừa, hoặc đã có phiếu đang mở tới CN2 cùng mã, thì không gợi ý", () =>
+    suggestTransfers([{ ...inv[0], by_branch: { 1: cellq(90, 50), 2: cellq(20, 50) } }]).length === 0 &&
+    suggestTransfers(inv, [{ product_id: 2, to_branch: 2, status: "SHIPPED" }]).length === 0 &&
+    suggestTransfers(inv, [{ product_id: 2, to_branch: 2, status: "RECEIVED" }]).length === 1);
+  const tr = (o) => ({ transfer_id: "abcdef1234", from_branch: 1, to_branch: 2, product_id: 2, name: "Mì", qty: 30, status: "SHIPPED", reason: null, cancel_requested: false, age_s: 5, ...o });
+  T("chữ trạng thái phiếu", () => transferText(tr({ status: "REQUESTED" })).text === "Chờ CN1 xuất" &&
+    transferText(tr({ status: "REQUESTED", cancel_requested: true })).text.includes("đã yêu cầu huỷ") &&
+    transferText(tr()).text.includes("Đang đi đường") && transferText(tr({ status: "RECEIVED" })).s === "ok" &&
+    transferText(tr({ status: "CANCELLED", reason: "expired" })).text.startsWith("Quá hạn"));
+  T("D-25 phiếu đã xuất 61 giây chưa nhận: vàng, mốc lúc xuất; dưới 60 giây chưa báo", () => {
+    const a = one(alertsFrom(inp({ transfers: [tr({ age_s: 61 })] }), now), "transfer-stuck:abcdef1234");
+    return a && a.s === "warn" && a.since === ms(61) && a.text.includes("CN2 chưa nhận") &&
+      alertsFrom(inp({ transfers: [tr({ age_s: 59 })] }), now).length === 0;
+  });
+  T("D-25 gộp vào 'CN2 mất liên lạc' khi CN2 OFFLINE (K20)", () => {
+    const l = alertsFrom(inp({ nodes: [nd(1), nd(2, "OFFLINE"), nd(3)], transfers: [tr({ age_s: 90 })] }), now);
+    return one(l, "branch:2")?.kidIds.includes("transfer-stuck:abcdef1234") && !one(l, "transfer-stuck:abcdef1234");
+  });
+  T("D-26 quá hạn tự huỷ trong 5 phút: vàng, ttl 5 phút; huỷ theo lệnh hoặc quá 5 phút thì không báo", () => {
+    const a = one(alertsFrom(inp({ transfers: [tr({ status: "CANCELLED", reason: "expired", age_s: 20 })] }), now), "transfer-expired:abcdef1234");
+    return a && a.s === "warn" && a.ttl === 300000 && a.text.includes("tự huỷ") &&
+      alertsFrom(inp({ transfers: [tr({ status: "CANCELLED", reason: "cancelled", age_s: 20 })] }), now).length === 0 &&
+      alertsFrom(inp({ transfers: [tr({ status: "CANCELLED", reason: "expired", age_s: 400 })] }), now).length === 0;
   });
 
   const failed = results.filter(([, ok]) => !ok);

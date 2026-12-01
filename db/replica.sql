@@ -31,6 +31,10 @@ CREATE TABLE inventory_snapshot (
     -- Kênh đã ghi giá trị hiện tại của ô: kafka (sink), gossip (bản sao khác), reconcile (đối soát với
     -- chi nhánh). Không nằm trong dấu vân tay: cùng số mà khác nguồn vẫn là khớp.
     source        TEXT        NOT NULL DEFAULT 'kafka' CHECK (source IN ('kafka', 'gossip', 'reconcile')),
+    -- Bộ đếm điều chuyển của ô (vòng 10, PT-16), cùng thời điểm với qty_on_hand, merge cùng ô theo last_movement.
+    -- Đang đi đường của một mã = Σ out − Σ in. Không nằm trong dấu vân tay.
+    transfer_out_total INT    NOT NULL DEFAULT 0,
+    transfer_in_total  INT    NOT NULL DEFAULT 0,
     PRIMARY KEY (branch_id, product_id)
 );
 
@@ -121,4 +125,28 @@ CREATE TABLE dead_letter (
     error           TEXT,                  -- chi tiết lỗi, tối đa 500 ký tự
     received_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (kafka_partition, kafka_offset) -- nhận lại cùng thông điệp (chưa kịp commit) chỉ lưu một lần
+);
+
+-- Phiếu điều chuyển ghép từ topic `transfer` (vòng 10, PT-16), cho dashboard theo dõi. Bản sao KHÔNG quyết bước nào
+-- (CN nguồn quyết xuất/huỷ, CN đích quyết nhận); trạng thái chỉ đi tới. Mốc thời gian là giờ bản sao NÀY nhận bản ghi
+-- bước đó: chỉ để hiển thị và đếm thời gian chờ (D-25, D-26), không so thứ tự.
+CREATE TABLE transfer_snapshot (
+    transfer_id      TEXT        PRIMARY KEY,
+    from_branch      INT         NOT NULL,
+    to_branch        INT         NOT NULL,
+    product_id       INT         NOT NULL,
+    qty              INT         NOT NULL,
+    status           TEXT        NOT NULL CHECK (status IN ('REQUESTED', 'SHIPPED', 'RECEIVED', 'CANCELLED')),
+    reason           TEXT        CHECK (reason IN ('cancelled', 'expired')),
+    cancel_requested BOOLEAN     NOT NULL DEFAULT false,  -- đã thấy lệnh huỷ trên topic khi phiếu còn REQUESTED
+    expire_s         INT         NOT NULL,
+    requested_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    shipped_at       TIMESTAMPTZ,
+    finished_at      TIMESTAMPTZ                          -- RECEIVED hoặc CANCELLED
+);
+
+-- Tiến độ đọc topic (vòng 10): như ở CSDL chi nhánh. IF NOT EXISTS: CSDL test chứa cả hai schema.
+CREATE TABLE IF NOT EXISTS topic_progress (
+    topic       TEXT   PRIMARY KEY,
+    next_offset BIGINT NOT NULL
 );

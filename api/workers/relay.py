@@ -23,9 +23,9 @@ from pathlib import Path
 
 from confluent_kafka import Producer
 
-from common.config import BRANCH_ID, KAFKA_BROKERS, TOPIC
+from common.config import BRANCH_ID, KAFKA_BROKERS, TOPIC, TRANSFER_TOPIC
 from common.db import open_pool
-from services.branch import outbox_backlog, record_relay_result, relay_batch
+from services.branch import outbox_backlog, record_relay_result, relay_batch, relay_transfers
 
 TAG = f"[relay cn{BRANCH_ID}]"
 # Healthcheck (vòng 7): mỗi lượt vòng lặp chạm file này; lỗi Redpanda vẫn chạy hết lượt nên vẫn "sống", chỉ treo mới hỏng
@@ -47,7 +47,12 @@ producer = Producer({
 })
 
 
-def send(payloads: list[dict]) -> None:
+def movement_key(e: dict) -> str:
+    # Khoá thông điệp = (chi nhánh, mã hàng): mọi sự kiện của cùng một dòng tồn vào cùng một phân hoạch, giữ đúng thứ tự
+    return f'{e["branch_id"]}:{e["product_id"]}'
+
+
+def send(payloads: list[dict], topic: str = TOPIC, key=movement_key) -> None:
     """Gửi cả lô lên Redpanda; ném lỗi nếu có thông điệp chưa được xác nhận."""
     errors = []
 
@@ -57,10 +62,8 @@ def send(payloads: list[dict]) -> None:
 
     for e in payloads:
         producer.produce(
-            TOPIC,
-            # Khoá thông điệp = (chi nhánh, mã hàng): mọi sự kiện của cùng một
-            # dòng tồn vào cùng một phân hoạch, nên giữ đúng thứ tự.
-            key=f'{e["branch_id"]}:{e["product_id"]}',
+            topic,
+            key=key(e),
             value=json.dumps(e, ensure_ascii=False).encode(),
             on_delivery=on_delivery,
         )
@@ -77,6 +80,11 @@ def send(payloads: list[dict]) -> None:
         raise RuntimeError(errors[0] if errors else f"{remaining} thông điệp chưa có xác nhận")
 
 
+def send_transfers(records: list[dict]) -> None:
+    """Bước điều chuyển của chi nhánh này (vòng 10, PT-16) lên topic `transfer`, khoá = transfer_id."""
+    send(records, TRANSFER_TOPIC, lambda r: r["transfer_id"])
+
+
 def main() -> None:
     open_pool()
     print(f"{TAG} Bắt đầu. Gửi tới {KAFKA_BROKERS}, topic {TOPIC}")
@@ -84,10 +92,11 @@ def main() -> None:
     while True:
         ALIVE.touch()
         try:
-            n = relay_batch(send)
+            # Sự kiện tồn trước, bước điều chuyển sau; thứ tự giữa hai topic không quan trọng (bộ đếm nằm trong ô)
+            n = relay_batch(send) + relay_transfers(send_transfers)
             if n:
                 record_relay_result(None)
-                print(f"{TAG} Đã gửi {n} sự kiện")
+                print(f"{TAG} Đã gửi {n} sự kiện, bước điều chuyển")
                 if was_failing:
                     print(f"{TAG} Đã nối lại được Redpanda")
                     was_failing = False

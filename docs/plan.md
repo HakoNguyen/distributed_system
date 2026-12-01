@@ -5,8 +5,9 @@ Mục tiêu trước mắt (đã xong ở vòng 8): xử lý hai câu hỏi củ
 
 ## 1. Tiến độ
 
-**Kế hoạch chính (vòng 0–8) và vòng 9 đã xong. Vòng tiếp theo: vòng 10.** Vòng 9, 10 tăng tính ứng dụng thực tế (danh mục
-và giá do trụ sở quản lý, doanh thu, điều chuyển hàng giữa chi nhánh). Còn lại là mục 7 "Để sau" và chạy lại trên 2–3 máy thật.
+**Kế hoạch chính (vòng 0–8), vòng 9 và vòng 10 đã xong (vòng 10 chờ merge). Việc tiếp theo: việc nhỏ sau vòng 10 (mục
+5: không chặn quầy sau `heal` khi không có ghi hộ).** Vòng 9, 10 tăng tính ứng dụng thực tế (danh mục và giá do trụ sở
+quản lý, doanh thu, điều chuyển hàng giữa chi nhánh). Còn lại là mục 7 "Để sau" và chạy lại trên 2–3 máy thật.
 
 | Vòng | Phạm vi | Nhánh | Việc | Quy tắc | Kịch bản | Trạng thái |
 |---|---|---|---|---|---|---|
@@ -21,8 +22,8 @@ và giá do trụ sở quản lý, doanh thu, điều chuyển hàng giữa chi 
 | 6b | `web`, `replica`, `branch` | `web/failure-alerts` | Cảnh báo đủ mọi trường hợp lỗi trên dashboard và POS, nhật ký sự cố, danh mục cảnh báo trong `docs/` | — | K3–K15 hiện đúng cảnh báo | xong, đã merge (PR #10); danh mục D-01..D-20, P-01..P-10 (`docs/demo.md` mục 5); selftest dashboard 78/78, POS 35/35; 131 test (không đổi server); K1–K15 chạy tay trên 3 node một máy, số đo ở `docs/tests.md` |
 | 7 | `infra`, `docs` | `infra/production-local` | Standby đồng bộ cho CSDL chi nhánh; vệ sinh vận hành; giám sát (tuỳ chọn); kiến trúc mục tiêu production trên giấy | PT-12 | K10a, K10b, K10c | xong, đã merge (PR #11); 142 test (131 + 11), `make config` đạt (thêm kiểm vòng 7); selftest dashboard 80/80, POS 40/40; K10a thiếu 0/113 lượt đã báo thành công, K10b sync p50 3,3 ms / async 2,7 ms, K10c đạt; K1–K15 chạy lại trên 3 node một máy (`docs/tests.md`); RAM 1,36 GB lúc nghỉ (28 container); giám sát đã cắt, ghi lên giấy (`docs/spec.md` mục 9) |
 | 8 | `replica`, `scripts`, `docs` | `chore/hardening` | `dead_letter`, `scripts/chaos-check.sh` có đo thời gian gián đoạn, chốt tài liệu | PT-06 | `chaos-check.sh` | xong, đã merge (PR #12); 163 test (142 + 21), `make config` đạt; selftest dashboard 83/83, POS 44/44; `make chaos-check` ĐẠT 9/9, mất 0 lượt đã báo thành công (bảng HA ở `docs/tests.md` mục 4); sink đọc tiếp sau khi có lại broker 14–15 giây (trước: 55–91 giây khi mất broker lâu); ba lỗi còn mở đã sửa, mục 6 gọn thành ba nhóm |
-| 9 | `branch`, `replica`, `infra`, `web` | `feat/catalog-pricing` | Trụ sở quản lý danh mục và giá, phát qua topic compacted `catalog`; lượt bán ghi giá tại thời điểm bán; tổng tiền ở POS, doanh thu theo chi nhánh trên dashboard | PT-15 | K16, K17 | xong trên nhánh, chờ merge; 205 test (163 + 42), `make config` đạt; selftest dashboard 92/92, POS 51/51; 375px không tràn; K16 đạt (3 POS thấy danh mục mới sau 196–273 ms), K17 đạt (CN2 bán giá cũ lúc cut, tự lên phiên bản mới 10,1 giây sau heal, doanh thu giữ giá cũ); `make chaos-check` 8/9, cut/heal KHÔNG ĐẠT vì quầy gián đoạn 2,7–4,6 giây do RECOVERING sau heal (mục 6.3), mất 0 lượt; ngoài kế hoạch đã duyệt: nginx cho CORS `PUT` |
-| 10 | `branch`, `replica`, `web` | `feat/transfer-saga` | Điều chuyển hàng giữa chi nhánh bằng Saga: gợi ý điều chuyển, xuất, đang đi đường, nhận, huỷ và bù (có thể tách 10a luồng chính, 10b huỷ/quá hạn/giao diện) | PT-16 | K18, K19, K20 | chưa làm |
+| 9 | `branch`, `replica`, `infra`, `web` | `feat/catalog-pricing` | Trụ sở quản lý danh mục và giá, phát qua topic compacted `catalog`; lượt bán ghi giá tại thời điểm bán; tổng tiền ở POS, doanh thu theo chi nhánh trên dashboard | PT-15 | K16, K17 | xong, đã merge (PR #13); 205 test (163 + 42), `make config` đạt; selftest dashboard 92/92, POS 51/51; 375px không tràn; K16 đạt (3 POS thấy danh mục mới sau 196–273 ms), K17 đạt (CN2 bán giá cũ lúc cut, tự lên phiên bản mới 10,1 giây sau heal, doanh thu giữ giá cũ); `make chaos-check` 8/9, cut/heal KHÔNG ĐẠT vì quầy gián đoạn 2,7–4,6 giây do RECOVERING sau heal (mục 6.3), mất 0 lượt; ngoài kế hoạch đã duyệt: nginx cho CORS `PUT` |
+| 10 | `branch`, `replica`, `web` | `feat/transfer-saga` | Điều chuyển hàng giữa chi nhánh bằng Saga: gợi ý điều chuyển, xuất, đang đi đường, nhận, huỷ và bù (có thể tách 10a luồng chính, 10b huỷ/quá hạn/giao diện) | PT-16 | K18, K19, K20 | xong trên nhánh, chờ merge; 258 test (205 + 53), `make config` đạt (thêm kiểm topic `transfer`); selftest dashboard 99/99, POS 54/54; 375px không tràn; K18 đạt (tổng mã 2 giữ 394 ở 3 bản sao suốt xuất, đi đường, nhận), K19 đạt (quá hạn tự huỷ ở giây 33, huỷ trước khi xuất không đổi tồn, huỷ sau khi xuất 409), K20 đạt (cut lúc đi đường: tổng giữ nguyên 70 giây, heal thì CN2 nhận một lần sau 3,6 giây); K1, K2, K6, K16, K17 chạy lại đạt; `make chaos-check` 8/9 như vòng 9 (cut/heal KHÔNG ĐẠT vì RECOVERING sau heal, mục 6.3), mất 0; ngoài danh sách file đã duyệt: `scripts/net.sh` (kiểm hạ tầng topic `transfer`) |
 
 Xong một vòng thì sửa cột "Trạng thái" ở bảng này, dòng "Vòng tiếp theo" ở trên, và các bảng trạng thái trong
 [tests.md](tests.md).
@@ -383,7 +384,28 @@ Cần chọn ở `/plan-task`: biên đạo qua Redpanda (chi nhánh nghe sự k
 phối (một bên nắm trạng thái phiếu); ai tạo phiếu; nếu quá lớn thì tách 10a (luồng chính, K18, K20) và 10b (huỷ, quá
 hạn, giao diện, K19).
 
-Xong khi: K18–K20 đạt; K1–K17 vẫn đạt; `make chaos-check` vẫn ĐẠT; `make check` xanh.
+Đã chọn ở `/plan-task` (1/12/2026): **Saga biên đạo** qua Redpanda (không có HQ; mỗi bước một chủ: CSDL CN nguồn quyết
+`REQUESTED → SHIPPED | CANCELLED` bằng một câu `UPDATE` có điều kiện, CSDL CN đích quyết `SHIPPED → RECEIVED`); dashboard
+tạo và huỷ phiếu qua bản sao, bản sao chỉ đưa bản ghi lên topic `transfer` (1 phân hoạch, không compact,
+`retention.ms=-1`); chi nhánh phát bước của mình bằng bảng `transfer` làm outbox (relay gửi); `catalog_loop` đọc thêm
+topic `transfer`, tiến độ ở `topic_progress`; không giữ chỗ (chỉ trừ lúc xuất); "đang đi đường" là bộ đếm
+`transfer_out_total`, `transfer_in_total` trong từng ô, merge cùng ô (tổng toàn chuỗi bảo toàn ở mọi bản sao, dấu vân
+tay không đổi); cảnh báo D-25, D-26; làm một vòng, không tách 10a/10b. Tên ở `docs/db.md`, `docs/api.md`, PT-16 và bảng
+phương án ở `docs/spec.md`.
+
+Xong khi: K18–K20 đạt; K1–K17 vẫn đạt; `make chaos-check` giữ 8/9 như vòng 9 (cut/heal KHÔNG ĐẠT vì lỗi mở ở mục 6.3,
+có từ vòng 6; các kịch bản khác ĐẠT, mất 0); `make check` xanh.
+
+### Việc nhỏ sau vòng 10 – Không chặn quầy sau `heal` khi không có ghi hộ (chưa đánh số)
+
+Vì sao: lỗi mở ở mục 6.3. Sau `make heal N=b`, CN2 vào RECOVERING vài giây (đa số bản sao còn kết luận OFFLINE) và trả
+`503 branch_recovering` 2–5 giây, dù không có lượt ghi hộ nào; `make chaos-check` cut/heal vì vậy KHÔNG ĐẠT từ vòng 9.
+Chọn một trong hai, duyệt ở `/plan-task` của việc này:
+- Chi nhánh chỉ vào (hoặc ở lại) RECOVERING khi có ghi hộ PENDING thật ở một bản sao gọi được; `accepting` một mình
+  không đủ. Phải đổi PT-14 ở `docs/spec.md` (và chấp nhận một lượt ghi hộ tới đúng lúc chi nhánh vừa ONLINE sẽ áp sau
+  lượt bán mới), sửa `next_recovery_state` và test chuyển trạng thái.
+- Hoặc nới tiêu chí cut/heal của `scripts/chaos-check.sh`, kèm lý do: trong lúc chia mạng quầy đã bán tại chỗ, chặn thêm
+  3–5 giây sau `heal` không thêm bảo đảm nào.
 
 ## 6. Giả định, giới hạn, lỗi còn mở
 
@@ -428,6 +450,11 @@ Lịch sử từng lần kiểm nằm trong git (bản trước vòng 8 của fi
 - **Danh mục** (vòng 9): sửa cần đa số broker; hai người sửa cùng mặt hàng thì bản ghi sau thắng (không compare-and-set);
   mất dữ liệu đa số broker thì phải `make local-reset`; compaction không thấy trong lúc demo; doanh thu tính theo dữ liệu
   bản sao đã nhận (K8 thấp hơn mãi); nginx thử lại `PUT` khi 503 (tối đa ~24 giây). Giải thích ở `docs/spec.md` mục 6.
+- **Điều chuyển** (vòng 10): CN đích chưa đọc được tin đã xuất thì chưa nhận được (hàng tới trước tin); huỷ từ trụ sở là
+  yêu cầu bất đồng bộ, bấm đúng lúc quầy Xuất thì Xuất gần như luôn thắng; hạn đếm từ lúc CN nguồn nhận phiếu, CN nguồn
+  chết hẳn thì không ai đếm; "đang đi đường" tạm âm khi tin nhận tới trước tin xuất; dựng lại riêng một chi nhánh hay
+  promote bất đồng bộ làm lệch bộ đếm; gợi ý, tạo phiếu không chặn trùng; topic `transfer` giữ vô hạn. Giải thích ở
+  `docs/spec.md` mục 6.
 
 ### 6.3. Lỗi còn mở
 

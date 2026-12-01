@@ -14,10 +14,10 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from common.config import (NODE_NAME, NODE_TIMEOUT_S, RECONCILE_AFTER_S, REPLICA_NAMES, REVENUE_TZ, SINK_STALE_S,
-                           SUSPECT_AFTER_S, VIEW_STALE_S)
+                           SUSPECT_AFTER_S, TRANSFER_TOPIC, VIEW_STALE_S)
 from common.db import pool
 from common.models import (BranchView, CatalogChange, CatalogRecord, HandoffAck, HandoffSale, Heartbeat,
-                           MovementEvent, SnapshotCell)
+                           MovementEvent, SnapshotCell, TransferRecord, TransferRequest)
 
 
 # ---------------------------------------------------------------------------
@@ -50,7 +50,10 @@ def apply_event(e: dict, partition: int | None = None, offset: int | None = None
         # Lớp thứ hai: cùng luật merge với gossip và đối soát (PT-10)
         merge_cells(conn, [{"branch_id": e["branch_id"], "product_id": e["product_id"],
                             "qty_on_hand": e["qty_after"], "last_movement": e["movement_id"],
-                            "node_time": e["node_time"]}], "kafka")
+                            "node_time": e["node_time"],
+                            # Bộ đếm điều chuyển của ô (vòng 10, PT-16), cùng thời điểm với qty_after
+                            "transfer_out_total": e.get("transfer_out_total", 0),
+                            "transfer_in_total": e.get("transfer_in_total", 0)}], "kafka")
         conn.execute("UPDATE sink_stats SET processed = processed + 1, last_event_at = now()")
         return "new"
 
@@ -95,20 +98,25 @@ def merge_cells(conn, rows: list[dict], source: str) -> int:
     chứ KHÔNG bằng node_time: đồng hồ các máy lệch nhau, còn movement_id do chính chi nhánh tăng dần.
     Luật này giao hoán, kết hợp, lũy đẳng: nhận theo thứ tự nào, nhận trùng, từ kênh nào cũng hội tụ.
     Gọi bên trong transaction của người gọi. Trả số ô thực sự được ghi (mới hoặc vá).
+    Vòng 10 (PT-16): ô ghi cả bộ đếm điều chuyển cùng qty_on_hand (thiếu thì 0), nên mọi kênh mang "đang đi đường".
     """
     if not rows:
         return 0
     return conn.execute(
         """INSERT INTO inventory_snapshot (branch_id, product_id, qty_on_hand, last_movement,
-                                           node_time, source, updated_at)
-           SELECT branch_id, product_id, qty_on_hand, last_movement, node_time, %s, now()
+                                           node_time, source, updated_at, transfer_out_total, transfer_in_total)
+           SELECT branch_id, product_id, qty_on_hand, last_movement, node_time, %s, now(),
+                  coalesce(transfer_out_total, 0), coalesce(transfer_in_total, 0)
            FROM jsonb_to_recordset(%s) AS r(branch_id int, product_id int, qty_on_hand int,
-                                           last_movement bigint, node_time timestamptz)
+                                           last_movement bigint, node_time timestamptz,
+                                           transfer_out_total int, transfer_in_total int)
            ON CONFLICT (branch_id, product_id) DO UPDATE
            SET qty_on_hand   = EXCLUDED.qty_on_hand,
                last_movement = EXCLUDED.last_movement,
                node_time     = EXCLUDED.node_time,
                source        = EXCLUDED.source,
+               transfer_out_total = EXCLUDED.transfer_out_total,
+               transfer_in_total  = EXCLUDED.transfer_in_total,
                updated_at    = now()
            WHERE inventory_snapshot.last_movement < EXCLUDED.last_movement""",
         (source, Jsonb(rows)),
@@ -121,7 +129,7 @@ def merge_cells(conn, rows: list[dict], source: str) -> int:
 def query_snapshot(conn) -> list[dict]:
     """Mọi ô của bảng tổng hợp kèm last_movement, cho bản sao khác gossip (GET /api/snapshot)."""
     return conn.execute(
-        """SELECT branch_id, product_id, qty_on_hand, last_movement, node_time
+        """SELECT branch_id, product_id, qty_on_hand, last_movement, node_time, transfer_out_total, transfer_in_total
            FROM inventory_snapshot ORDER BY branch_id, product_id"""
     ).fetchall()
 
@@ -418,7 +426,8 @@ def query_inventory(conn):
         """SELECT product_id, coalesce(p.name, 'Mã ' || product_id || ' (chưa có trong danh mục)') AS name,
                   coalesce(p.unit, '') AS unit, coalesce(p.reorder_point, 0) AS reorder_point,
                   coalesce(p.active, true) AS active,
-                  s.branch_id, s.qty_on_hand, s.updated_at, s.source, s.last_movement
+                  s.branch_id, s.qty_on_hand, s.updated_at, s.source, s.last_movement,
+                  s.transfer_out_total - s.transfer_in_total AS transit
            FROM product p
            FULL JOIN inventory_snapshot s USING (product_id)
            ORDER BY product_id, s.branch_id"""
@@ -427,7 +436,7 @@ def query_inventory(conn):
     for r in rows:
         p = products.setdefault(r["product_id"], {
             "product_id": r["product_id"], "name": r["name"], "unit": r["unit"],
-            "reorder_point": r["reorder_point"], "active": r["active"], "total": 0, "by_branch": {},
+            "reorder_point": r["reorder_point"], "active": r["active"], "total": 0, "in_transit": 0, "by_branch": {},
         })
         if r["branch_id"] is not None:
             p["by_branch"][r["branch_id"]] = {
@@ -437,7 +446,9 @@ def query_inventory(conn):
                 "source": r["source"],  # 'reconcile' -> dashboard gắn nhãn "qua đối soát"
                 "last_movement": r["last_movement"],  # phiên bản của ô, để dashboard đọc đơn điệu
             }
-            p["total"] += r["qty_on_hand"]
+            # Vòng 10 (PT-16): đang đi đường = Σ out − Σ in; tồn toàn chuỗi gồm cả hàng đang đi đường
+            p["in_transit"] += r["transit"]
+            p["total"] += r["qty_on_hand"] + r["transit"]
     return list(products.values())
 
 
@@ -602,3 +613,94 @@ def query_revenue(conn) -> dict:
            GROUP BY branch_id ORDER BY branch_id""",
         {"tz": REVENUE_TZ},
     ).fetchall()}
+
+
+# ---------------------------------------------------------------------------
+# 6. Điều chuyển (vòng 10, PT-16, Saga biên đạo). Bản sao KHÔNG quyết bước nào: chỉ đưa lệnh tạo, lệnh huỷ của trụ sở
+#    lên topic `transfer` (như danh mục) và ghép trạng thái phiếu từ topic để dashboard theo dõi.
+# ---------------------------------------------------------------------------
+def _send_transfer(record: dict, send: Callable[[dict], int]) -> int:
+    try:
+        return send(record)
+    except Exception as e:
+        raise HTTPException(503, {"error": "transfer_unavailable"}) from e
+
+
+def publish_transfer(transfer_id: str, req: TransferRequest, send: Callable[[dict], int]) -> dict:
+    """Trụ sở tạo phiếu (PUT /api/transfer/{id}): đưa bản ghi REQUESTED lên topic bằng `send` (trả offset khi broker xác
+    nhận). Không ghi CSDL của mình; không có transaction nào quanh lời gọi mạng."""
+    with pool.connection() as conn:
+        if not conn.execute("SELECT 1 FROM product WHERE product_id = %s", (req.product_id,)).fetchone():
+            raise HTTPException(404, {"error": "product_not_found"})
+    record = {"transfer_id": transfer_id, "step": "REQUESTED", **req.model_dump(), "reason": None}
+    return {"node": NODE_NAME, "transfer_id": transfer_id, "offset": _send_transfer(record, send)}
+
+
+def request_cancel(transfer_id: str, send: Callable[[dict], int]) -> dict:
+    """Trụ sở yêu cầu huỷ (POST /api/transfer/{id}/cancel). Đọc phiếu xong (đóng kết nối) rồi mới gửi lên topic. Quyết định
+    thật ở CN nguồn: bản sao chưa thấy phiếu đã xuất mà vẫn gửi lệnh thì CN nguồn bỏ qua (PT-16)."""
+    with pool.connection() as conn:
+        t = conn.execute(
+            """SELECT transfer_id, from_branch, to_branch, product_id, qty, expire_s, status
+               FROM transfer_snapshot WHERE transfer_id = %s""",
+            (transfer_id,),
+        ).fetchone()
+    if t is None:
+        raise HTTPException(404, {"error": "transfer_not_found"})
+    status = t.pop("status")
+    if status != "REQUESTED":
+        raise HTTPException(409, {"error": "transfer_not_cancellable", "status": status})
+    record = {**t, "step": "CANCEL_REQUESTED", "reason": None}
+    return {"node": NODE_NAME, "transfer_id": transfer_id, "offset": _send_transfer(record, send)}
+
+
+def apply_transfer(record: dict, offset: int) -> str:
+    """Áp một bản ghi topic `transfer` vào transfer_snapshot, MỘT transaction kèm tiến độ. Chỉ đi tới; mốc là giờ bản sao
+    này nhận bước đó (chỉ hiển thị, đếm D-25). Sai dạng: ValueError, không ghi gì. Trả 'applied' hoặc 'stale'."""
+    rec = TransferRecord.model_validate(record)
+    with pool.connection() as conn, conn.transaction():
+        conn.execute(
+            """INSERT INTO topic_progress (topic, next_offset) VALUES (%s, %s)
+               ON CONFLICT (topic) DO UPDATE SET next_offset = greatest(topic_progress.next_offset, EXCLUDED.next_offset)""",
+            (TRANSFER_TOPIC, offset + 1),
+        )
+        if rec.step == "CANCEL_REQUESTED":
+            n = conn.execute(
+                """UPDATE transfer_snapshot SET cancel_requested = true
+                   WHERE transfer_id = %s AND status = 'REQUESTED' AND NOT cancel_requested""",
+                (rec.transfer_id,),
+            ).rowcount
+        else:
+            n = conn.execute(
+                """INSERT INTO transfer_snapshot (transfer_id, from_branch, to_branch, product_id, qty, status, reason,
+                                                 expire_s, shipped_at, finished_at)
+                   VALUES (%(transfer_id)s, %(from_branch)s, %(to_branch)s, %(product_id)s, %(qty)s, %(step)s, %(reason)s,
+                           %(expire_s)s, CASE WHEN %(step)s = 'SHIPPED' THEN now() END,
+                           CASE WHEN %(step)s IN ('RECEIVED', 'CANCELLED') THEN now() END)
+                   ON CONFLICT (transfer_id) DO UPDATE
+                   SET status = EXCLUDED.status, reason = EXCLUDED.reason,
+                       shipped_at = coalesce(transfer_snapshot.shipped_at, EXCLUDED.shipped_at),
+                       finished_at = EXCLUDED.finished_at
+                   WHERE (transfer_snapshot.status = 'REQUESTED' AND EXCLUDED.status <> 'REQUESTED')
+                      OR (transfer_snapshot.status = 'SHIPPED' AND EXCLUDED.status = 'RECEIVED')""",
+                rec.model_dump(),
+            ).rowcount
+    return "applied" if n else "stale"
+
+
+def transfer_offset(conn) -> int:
+    """Offset bắt đầu đọc topic `transfer` (tiến độ trong CSDL)."""
+    r = conn.execute("SELECT next_offset FROM topic_progress WHERE topic = %s", (TRANSFER_TOPIC,)).fetchone()
+    return r["next_offset"] if r else 0
+
+
+def query_transfers(conn) -> list[dict]:
+    """100 phiếu mới nhất cho dashboard; age_s = giây từ bước gần nhất bản sao này thấy (một đồng hồ, D-25, D-26)."""
+    return conn.execute(
+        """SELECT t.transfer_id, t.from_branch, t.to_branch, t.product_id,
+                  coalesce(p.name, 'Mã ' || t.product_id) AS name, t.qty, t.status, t.reason, t.cancel_requested,
+                  t.expire_s, t.requested_at, t.shipped_at, t.finished_at,
+                  extract(epoch FROM now() - coalesce(t.finished_at, t.shipped_at, t.requested_at))::int AS age_s
+           FROM transfer_snapshot t LEFT JOIN product p USING (product_id)
+           ORDER BY t.requested_at DESC, t.transfer_id LIMIT 100"""
+    ).fetchall()

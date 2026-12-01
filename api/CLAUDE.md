@@ -35,5 +35,18 @@ Một image, bốn tiến trình (`infra/compose.yml`). Mục cần đọc: `doc
   `product` của bản sao. Router ghép `catalog.status(version)` vào `/api/status` (chi nhánh) và digest (bản sao).
 - Trong container, `api/` nằm ở `/app`, cạnh `common/`, `web/`, `tre.sh`. Import theo dạng
   `from common.config import ...`, `from services import branch`.
+- Vòng 10 (điều chuyển, Saga biên đạo, PT-16): `services/branch.py` nhóm 7: `apply_transfer(record, offset)` (một
+  transaction kèm `topic_progress`; CN nguồn áp `CANCEL_REQUESTED` bằng `UPDATE ... WHERE status = 'REQUESTED'`; bước của
+  nơi khác chỉ đi tới), `ship_transfer`, `receive_transfer` (qua `_transfer_step`: một transaction đổi phiếu có điều kiện,
+  sửa tồn có điều kiện kèm `transfer_out_total`/`transfer_in_total`, `record_movement` TRANSFER_OUT/IN với `request_id`
+  `<id>:OUT|IN`), `expire_transfers` (CN nguồn, đồng hồ CSDL của nó), `relay_transfers(send)` (bảng `transfer` là outbox
+  của bước), `list_transfers`, `transfer_offset`; `record_movement` đọc bộ đếm của dòng tồn đưa vào mọi sự kiện;
+  `snapshot` có bộ đếm. `services/replica.py`: `merge_cells` ghi cả bộ đếm; `query_inventory` có `in_transit`, `total`
+  gồm hàng đang đi đường; `publish_transfer`, `request_cancel` (chỉ đưa lên topic, không ghi CSDL), `apply_transfer`
+  (`transfer_snapshot`), `query_transfers`, `transfer_offset`. `workers/catalog.py`: cùng consumer `assign` thêm
+  `transfer/0`, chi nhánh gọi `expire_transfers` mỗi 5 giây; `send_transfer` (router bản sao gọi). `workers/relay.py`:
+  `relay_batch(send)` rồi `relay_transfers(send_transfers)`, cùng producer. Router: chi nhánh `GET /api/transfer`,
+  `POST /api/transfer/{id}/ship|receive` (qua `require_online`); bản sao `PUT /api/transfer/{id}`,
+  `POST /api/transfer/{id}/cancel`, `GET /api/transfer`, overview thêm `transfers`.
 
 Quy tắc chung xem CLAUDE.md ở gốc repo.

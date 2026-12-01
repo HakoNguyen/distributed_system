@@ -8,6 +8,10 @@
   transaction.
 Mỗi BROKER_CHECK_EVERY_S giây hỏi watermark để biết còn đọc được broker: `state` hiện ở /api/status (chi nhánh, P-12)
 và digest (bản sao, D-24). Không nằm trên đường bán hàng (PT-01): quầy bán theo danh mục đang có trong CSDL.
+
+Vòng 10 (PT-16): cùng consumer đọc thêm phân hoạch 0 của topic `transfer` từ `topic_progress` trong CSDL, mỗi bản ghi gọi
+services.<role>.apply_transfer(record, offset); chi nhánh gọi `expire_transfers` mỗi BROKER_CHECK_EVERY_S giây, kể cả
+khi mất broker (đếm hạn bằng đồng hồ CSDL của chính nó). `send_transfer`: replica_api gọi khi trụ sở tạo, huỷ phiếu.
 """
 import json
 import threading
@@ -16,7 +20,7 @@ from datetime import datetime, timezone
 
 from confluent_kafka import Consumer, KafkaError, Producer, TopicPartition
 
-from common.config import BRANCH_ID, BROKER_CHECK_EVERY_S, CATALOG_TOPIC, KAFKA_BROKERS, NODE_NAME, ROLE
+from common.config import BRANCH_ID, BROKER_CHECK_EVERY_S, CATALOG_TOPIC, KAFKA_BROKERS, NODE_NAME, ROLE, TRANSFER_TOPIC
 from common.db import pool
 from services import branch, replica
 
@@ -38,12 +42,31 @@ def _version() -> int:
         return replica.catalog_version(conn)
 
 
-def _apply(record: dict, version: int) -> str:
-    return (branch if ROLE == "branch" else replica).apply_catalog(record, version)
+def _transfer_offset() -> int:
+    if ROLE == "branch":
+        return branch.transfer_offset()
+    with pool.connection() as conn:
+        return replica.transfer_offset(conn)
+
+
+def _apply(topic: str, record: dict, offset: int) -> str:
+    svc = branch if ROLE == "branch" else replica
+    if topic == TRANSFER_TOPIC:
+        return svc.apply_transfer(record, offset)
+    return svc.apply_catalog(record, offset + 1)
 
 
 def send(record: dict) -> int:
     """Đưa một bản ghi lên topic `catalog`, chờ xác nhận; trả offset. Ném lỗi nếu broker không xác nhận trong 8 giây."""
+    return _produce(CATALOG_TOPIC, str(record["product_id"]), record)
+
+
+def send_transfer(record: dict) -> int:
+    """Đưa một bước phiếu điều chuyển (tạo, yêu cầu huỷ) lên topic `transfer`, khoá = transfer_id; trả offset (vòng 10)."""
+    return _produce(TRANSFER_TOPIC, record["transfer_id"], record)
+
+
+def _produce(topic: str, key: str, record: dict) -> int:
     global _producer
     with _producer_lock:
         if _producer is None:
@@ -62,8 +85,7 @@ def send(record: dict) -> int:
     def on_delivery(err, msg):
         out.update(err=err, offset=None if err else msg.offset())
 
-    producer.produce(CATALOG_TOPIC, key=str(record["product_id"]),
-                     value=json.dumps(record, ensure_ascii=False).encode(), on_delivery=on_delivery)
+    producer.produce(topic, key=key, value=json.dumps(record, ensure_ascii=False).encode(), on_delivery=on_delivery)
     producer.flush(12)
     if out.get("err") is not None or out.get("offset") is None:
         if out.get("err") is not None and out["err"].fatal():  # producer idempotent hỏng hẳn: lần sau tạo mới
@@ -76,14 +98,15 @@ def send(record: dict) -> int:
 def _check(consumer: Consumer) -> None:
     now = datetime.now(timezone.utc)
     try:
-        if consumer.get_watermark_offsets(TopicPartition(CATALOG_TOPIC, 0), timeout=3, cached=False) is None:
-            raise RuntimeError("không hỏi được watermark")
+        for topic in (CATALOG_TOPIC, TRANSFER_TOPIC):
+            if consumer.get_watermark_offsets(TopicPartition(topic, 0), timeout=3, cached=False) is None:
+                raise RuntimeError(f"không hỏi được watermark topic {topic}")
         if state["failing_since"]:
-            print(f"{TAG} Đọc lại được topic {CATALOG_TOPIC}")
+            print(f"{TAG} Đọc lại được topic {CATALOG_TOPIC}, {TRANSFER_TOPIC}")
         state.update(last_ok_at=now, failing_since=None, last_error=None)
     except Exception as e:
         if not state["failing_since"]:
-            print(f"{TAG} Không đọc được topic {CATALOG_TOPIC} ({e}); bán tiếp theo danh mục đang có")
+            print(f"{TAG} Không đọc được topic {CATALOG_TOPIC}, {TRANSFER_TOPIC} ({e}); bán tiếp theo danh mục đang có")
         state.update(failing_since=state["failing_since"] or now, last_error=f"{type(e).__name__}: {e}"[:200])
 
 
@@ -101,12 +124,14 @@ def catalog_loop() -> None:
     while True:
         try:
             if not assigned:
-                start = _version()
-                consumer.assign([TopicPartition(CATALOG_TOPIC, 0, start)])
+                start, tstart = _version(), _transfer_offset()
+                consumer.assign([TopicPartition(CATALOG_TOPIC, 0, start), TopicPartition(TRANSFER_TOPIC, 0, tstart)])
                 assigned = True
-                print(f"{TAG} Đọc topic {CATALOG_TOPIC} từ offset {start}")
+                print(f"{TAG} Đọc topic {CATALOG_TOPIC} từ offset {start}, {TRANSFER_TOPIC} từ offset {tstart}")
             if time.monotonic() >= next_check:
                 _check(consumer)
+                if ROLE == "branch" and (n := branch.expire_transfers()):
+                    print(f"{TAG} Tự huỷ {n} phiếu điều chuyển quá hạn chưa xuất")
                 next_check = time.monotonic() + BROKER_CHECK_EVERY_S
             msg = consumer.poll(1.0)
             if msg is None:
@@ -116,12 +141,13 @@ def catalog_loop() -> None:
                     state["last_error"] = str(msg.error())[:200]
                 continue
             try:
-                result = _apply(json.loads(msg.value()), msg.offset() + 1)
+                result = _apply(msg.topic(), json.loads(msg.value()), msg.offset())
             except ValueError as e:  # bản ghi hỏng (JSON lỗi, sai model): bỏ qua, đọc tiếp
-                print(f"{TAG} BỎ bản ghi hỏng offset {msg.offset()} ({e})"[:300])
+                print(f"{TAG} BỎ bản ghi hỏng {msg.topic()} offset {msg.offset()} ({e})"[:300])
                 continue
             if result == "applied":
-                print(f"{TAG} Áp mã {msg.key().decode() if msg.key() else '?'} phiên bản {msg.offset() + 1}")
+                key = msg.key().decode() if msg.key() else "?"
+                print(f"{TAG} Áp {msg.topic()} {key} offset {msg.offset()}")
         except Exception as e:  # CSDL lỗi giữa chừng: đọc lại từ phiên bản trong CSDL (áp lại lũy đẳng), không bỏ sót
             print(f"{TAG} Lỗi ({type(e).__name__}: {e}); đọc lại sau 1 giây"[:300])
             assigned = False

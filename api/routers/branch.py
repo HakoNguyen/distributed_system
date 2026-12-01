@@ -107,3 +107,23 @@ def random_sales(count: int = 20):
     """Bán nhanh `count` đơn ngẫu nhiên, mỗi đơn 1–3 đơn vị. Dùng khi demo."""
     branch.require_online()
     return branch.random_sales(count)
+
+
+@router.get("/api/transfer")
+def transfers():
+    """Phiếu điều chuyển liên quan chi nhánh này (vòng 10): POS hiện phiếu cần xuất, phiếu sắp đến. Chỉ đọc."""
+    return branch.list_transfers()
+
+
+@router.post("/api/transfer/{transfer_id}/ship")
+def ship(transfer_id: str):
+    """CN nguồn xuất hàng (PT-16): ghi tại chỗ như bán, RECOVERING thì 503."""
+    branch.require_online()
+    return branch.ship_transfer(transfer_id)
+
+
+@router.post("/api/transfer/{transfer_id}/receive")
+def receive(transfer_id: str):
+    """CN đích nhận hàng (PT-16)."""
+    branch.require_online()
+    return branch.receive_transfer(transfer_id)

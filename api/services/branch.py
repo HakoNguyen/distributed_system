@@ -15,9 +15,9 @@ from fastapi import HTTPException
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
-from common.config import BRANCH_ID, RECOVERY_STALE_S, RECOVERY_TIMEOUT_S
+from common.config import BRANCH_ID, RECOVERY_STALE_S, RECOVERY_TIMEOUT_S, TRANSFER_TOPIC
 from common.db import pool
-from common.models import CatalogRecord, HandoffItem
+from common.models import CatalogRecord, HandoffItem, TransferRecord
 
 # Trạng thái phục hồi của chi nhánh (vòng 6, PT-14), trong bộ nhớ branch_api. Khởi động luôn ở RECOVERING: chưa nhận
 # bán cho tới khi luồng phục hồi (workers/recovery.py) đã kéo và áp xong ghi hộ ở mọi bản sao (docs/spec.md mục 4).
@@ -62,7 +62,12 @@ def record_movement(conn, product_id, move_type, qty_delta, qty_after, request_i
     việc (sửa tồn, ghi sổ cái, ghi outbox) cùng thành công, hoặc không việc
     nào xảy ra. Đây là toàn bộ ý tưởng của outbox pattern.
     unit_price: giá lúc bán (vòng 9, PT-15), chỉ SALE có; đi theo sự kiện để trung tâm tính doanh thu.
+    Mọi sự kiện mang bộ đếm điều chuyển của dòng tồn (vòng 10, PT-16), đọc trong cùng transaction: ô ở bản sao bị ghi
+    đè vẫn giữ đúng "đang đi đường".
     """
+    totals = conn.execute(
+        "SELECT transfer_out_total, transfer_in_total FROM inventory WHERE product_id = %s", (product_id,)
+    ).fetchone() or {"transfer_out_total": 0, "transfer_in_total": 0}
     m = conn.execute(
         """INSERT INTO stock_movement (product_id, move_type, qty_delta, qty_after, request_id, unit_price)
            VALUES (%s, %s, %s, %s, %s, %s)
@@ -79,6 +84,7 @@ def record_movement(conn, product_id, move_type, qty_delta, qty_after, request_i
         "qty_after": qty_after,
         "node_time": m["created_at"].isoformat(),  # giờ theo đồng hồ chi nhánh
         "unit_price": unit_price,
+        **totals,
     }
     conn.execute(
         "INSERT INTO outbox (event_id, payload) VALUES (%s, %s)",
@@ -208,7 +214,8 @@ def snapshot() -> dict:
     with pool.connection() as conn:
         cells = conn.execute(
             """SELECT i.product_id, i.qty_on_hand,
-                      m.movement_id AS last_movement, m.created_at AS node_time
+                      m.movement_id AS last_movement, m.created_at AS node_time,
+                      i.transfer_out_total, i.transfer_in_total
                FROM inventory i
                JOIN LATERAL (SELECT movement_id, created_at FROM stock_movement s
                              WHERE s.product_id = i.product_id
@@ -483,3 +490,157 @@ def catalog_version() -> int:
     (tiến độ nằm trong CSDL, không dùng offset của consumer group): mất dữ liệu thì về 0, tự đọc lại từ đầu."""
     with pool.connection() as conn:
         return conn.execute("SELECT coalesce(max(version), 0) AS v FROM product").fetchone()["v"]
+
+
+# ---------------------------------------------------------------------------
+# 7. Điều chuyển (vòng 10, PT-16, Saga biên đạo). Chi nhánh này là CN nguồn (quyết xuất hoặc huỷ) hoặc CN đích (quyết
+#    nhận). catalog_loop đưa bản ghi topic `transfer` vào apply_transfer; POS gọi ship/receive; relay gửi bước của mình
+#    bằng relay_transfers(send). Mọi hàm ở đây chỉ chạm CSDL của chính chi nhánh (PT-01).
+# ---------------------------------------------------------------------------
+# Chỉ đi tới: REQUESTED -> SHIPPED | CANCELLED | RECEIVED; SHIPPED -> RECEIVED
+_FORWARD = """(transfer.status = 'REQUESTED' AND EXCLUDED.status <> 'REQUESTED')
+              OR (transfer.status = 'SHIPPED' AND EXCLUDED.status = 'RECEIVED')"""
+
+# Bước chi nhánh tự làm: (từ trạng thái, cột "là mình", dấu của tồn, bộ đếm, loại biến động, hậu tố request_id, mã lỗi)
+_STEPS = {
+    "SHIPPED": ("REQUESTED", "from_branch", -1, "transfer_out_total", "TRANSFER_OUT", "OUT", "transfer_not_shippable"),
+    "RECEIVED": ("SHIPPED", "to_branch", 1, "transfer_in_total", "TRANSFER_IN", "IN", "transfer_not_receivable"),
+}
+
+# Huỷ trước khi xuất: MỘT câu UPDATE có điều kiện trạng thái, cùng điều kiện với xuất, nên chạy đua chỉ một bên thắng.
+# published_at = NULL: bước CANCELLED chờ relay gửi.
+_CANCEL = """UPDATE transfer SET status = 'CANCELLED', reason = %s, published_at = NULL, updated_at = now()
+             WHERE status = 'REQUESTED' AND from_branch = %s AND """
+
+
+def _progress(conn, offset: int) -> None:
+    """Tiến độ đọc topic `transfer`, cùng transaction với lần áp; đọc lại từ offset cũ không làm lùi."""
+    conn.execute(
+        """INSERT INTO topic_progress (topic, next_offset) VALUES (%s, %s)
+           ON CONFLICT (topic) DO UPDATE SET next_offset = greatest(topic_progress.next_offset, EXCLUDED.next_offset)""",
+        (TRANSFER_TOPIC, offset + 1),
+    )
+
+
+def transfer_offset() -> int:
+    """Offset bắt đầu đọc topic `transfer` (tiến độ nằm trong CSDL, không dùng offset của consumer group)."""
+    with pool.connection() as conn:
+        r = conn.execute("SELECT next_offset FROM topic_progress WHERE topic = %s", (TRANSFER_TOPIC,)).fetchone()
+    return r["next_offset"] if r else 0
+
+
+def apply_transfer(record: dict, offset: int) -> str:
+    """Áp một bản ghi topic `transfer`, MỘT transaction kèm tiến độ. Bản ghi sai dạng: ValidationError (ValueError),
+    không ghi gì. Trả 'applied', 'stale' (không đổi gì) hoặc 'ignored' (phiếu không liên quan chi nhánh này)."""
+    rec = TransferRecord.model_validate(record)
+    with pool.connection() as conn, conn.transaction():
+        _progress(conn, offset)
+        if BRANCH_ID not in (rec.from_branch, rec.to_branch):
+            return "ignored"
+        if rec.step == "CANCEL_REQUESTED":
+            # Chỉ CN nguồn quyết; đã xuất thì 0 dòng: lệnh huỷ bị bỏ (sau khi xuất không huỷ được)
+            if rec.from_branch != BRANCH_ID:
+                return "stale"
+            n = conn.execute(_CANCEL + "transfer_id = %s", ("cancelled", BRANCH_ID, rec.transfer_id)).rowcount
+        else:
+            # Bước của nơi khác: chỉ đi tới; published_at = now(): không có gì để chi nhánh này gửi lại
+            n = conn.execute(
+                f"""INSERT INTO transfer (transfer_id, from_branch, to_branch, product_id, qty, status, reason, expire_s,
+                                         published_at)
+                    VALUES (%(transfer_id)s, %(from_branch)s, %(to_branch)s, %(product_id)s, %(qty)s, %(step)s,
+                            %(reason)s, %(expire_s)s, now())
+                    ON CONFLICT (transfer_id) DO UPDATE
+                    SET status = EXCLUDED.status, reason = EXCLUDED.reason, updated_at = now()
+                    WHERE {_FORWARD}""",
+                rec.model_dump(),
+            ).rowcount
+    return "applied" if n else "stale"
+
+
+def ship_transfer(transfer_id: str) -> dict:
+    """CN nguồn xuất hàng (bước then chốt): sau bước này phiếu không huỷ được."""
+    return _transfer_step(transfer_id, "SHIPPED")
+
+
+def receive_transfer(transfer_id: str) -> dict:
+    """CN đích nhận hàng; chỉ khi đã biết phiếu đã xuất (hàng tới trước tin thì chờ có mạng)."""
+    return _transfer_step(transfer_id, "RECEIVED")
+
+
+def _transfer_step(transfer_id: str, to: str) -> dict:
+    """Xuất hoặc nhận trong MỘT transaction (PT-02): đổi trạng thái có điều kiện, sửa tồn có điều kiện (PT-09) kèm bộ
+    đếm, sổ cái + outbox (request_id '<id>:OUT' hoặc ':IN' chống trùng), đánh dấu bước chờ relay gửi. Không gọi mạng
+    (PT-01). Lỗi ở bất kỳ bước nào làm rollback cả phiếu."""
+    frm, side, sign, counter, move_type, tag, error = _STEPS[to]
+    with pool.connection() as conn, conn.transaction():
+        t = conn.execute(
+            f"""UPDATE transfer SET status = %s, published_at = NULL, updated_at = now()
+                WHERE transfer_id = %s AND status = %s AND {side} = %s RETURNING product_id, qty""",
+            (to, transfer_id, frm, BRANCH_ID),
+        ).fetchone()
+        if t is None:
+            cur = conn.execute(
+                f"""SELECT t.status, t.{side} = %s AS mine, t.movement_id, t.product_id, m.qty_after
+                    FROM transfer t LEFT JOIN stock_movement m USING (movement_id) WHERE t.transfer_id = %s""",
+                (BRANCH_ID, transfer_id),
+            ).fetchone()
+            if cur is None:
+                raise HTTPException(404, {"error": "transfer_not_found"})
+            if cur["mine"] and cur["movement_id"] is not None:  # bước này đã làm (POS gửi lại): kết quả cũ
+                return {"transfer_id": transfer_id, "status": cur["status"], "movement_id": cur["movement_id"],
+                        "product_id": cur["product_id"], "qty_on_hand": cur["qty_after"], "replayed": True}
+            raise HTTPException(409, {"error": error, "status": cur["status"]})
+        delta = sign * t["qty"]
+        row = conn.execute(
+            f"""UPDATE inventory SET qty_on_hand = qty_on_hand + %(d)s, {counter} = {counter} + %(q)s,
+                       version = version + 1, updated_at = now()
+                WHERE product_id = %(p)s AND qty_on_hand + %(d)s >= 0 RETURNING qty_on_hand""",
+            {"d": delta, "q": t["qty"], "p": t["product_id"]},
+        ).fetchone()
+        if row is None:
+            cur = conn.execute("SELECT qty_on_hand FROM inventory WHERE product_id = %s", (t["product_id"],)).fetchone()
+            if cur is None:
+                raise HTTPException(404, {"error": "product_not_found"})
+            raise HTTPException(422, {"error": "insufficient_stock", "qty_on_hand": cur["qty_on_hand"]})
+        movement_id = record_movement(conn, t["product_id"], move_type, delta, row["qty_on_hand"], f"{transfer_id}:{tag}")
+        conn.execute("UPDATE transfer SET movement_id = %s WHERE transfer_id = %s", (movement_id, transfer_id))
+    return {"transfer_id": transfer_id, "status": to, "movement_id": movement_id, "product_id": t["product_id"],
+            "qty_on_hand": row["qty_on_hand"]}
+
+
+def expire_transfers() -> int:
+    """CN nguồn tự huỷ phiếu quá hạn chưa xuất. Một đồng hồ (CSDL chi nhánh), đo thời gian chờ từ lúc nhận phiếu, không
+    so với đồng hồ máy khác (PT-05). Trả số phiếu vừa huỷ."""
+    with pool.connection() as conn:
+        return conn.execute(_CANCEL + "seen_at < now() - make_interval(secs => expire_s)",
+                            ("expired", BRANCH_ID)).rowcount
+
+
+def relay_transfers(send: Callable[[list[dict]], None], limit: int = 200) -> int:
+    """Gửi các bước chi nhánh này đã làm mà chưa lên topic (bảng transfer là outbox của bước), rồi mới đánh dấu (PT-03).
+    Lời gọi mạng nằm ngoài transaction; lỗi thì không đánh dấu gì, lần sau gửi lại (bên nhận áp lũy đẳng)."""
+    with pool.connection() as conn:
+        rows = conn.execute(
+            """SELECT transfer_id, status AS step, from_branch, to_branch, product_id, qty, expire_s, reason
+               FROM transfer WHERE published_at IS NULL ORDER BY updated_at, transfer_id LIMIT %s""",
+            (limit,),
+        ).fetchall()
+    if not rows:
+        return 0
+    send(rows)
+    with pool.connection() as conn:
+        conn.execute("UPDATE transfer SET published_at = now() WHERE transfer_id = ANY(%s) AND published_at IS NULL",
+                     ([r["transfer_id"] for r in rows],))
+    return len(rows)
+
+
+def list_transfers() -> list[dict]:
+    """Phiếu liên quan chi nhánh này cho POS (cần xuất, sắp đến, đã xong). Chỉ đọc."""
+    with pool.connection() as conn:
+        return conn.execute(
+            """SELECT t.transfer_id, t.from_branch, t.to_branch, t.product_id,
+                      coalesce(p.name, 'Mã ' || t.product_id) AS name, t.qty, t.status, t.reason, t.expire_s,
+                      t.seen_at, t.movement_id, t.published_at
+               FROM transfer t LEFT JOIN product p USING (product_id)
+               ORDER BY t.seen_at DESC, t.transfer_id LIMIT 50"""
+        ).fetchall()

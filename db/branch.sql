@@ -10,7 +10,11 @@ CREATE TABLE inventory (
     branch_id   INT         NOT NULL,
     qty_on_hand INT         NOT NULL CHECK (qty_on_hand >= 0),  -- không bao giờ âm
     version     INT         NOT NULL DEFAULT 1,  -- tăng mỗi lần sửa, để phát hiện xung đột
-    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Điều chuyển (vòng 10, PT-16): tổng đã xuất / đã nhận, tích luỹ, đổi CÙNG transaction với qty_on_hand. Đi theo mọi
+    -- sự kiện và snapshot; trung tâm tính "đang đi đường" = Σ out − Σ in của mọi chi nhánh, nên tổng chuỗi bảo toàn.
+    transfer_out_total INT NOT NULL DEFAULT 0 CHECK (transfer_out_total >= 0),
+    transfer_in_total  INT NOT NULL DEFAULT 0 CHECK (transfer_in_total >= 0)
 );
 
 -- Sổ cái biến động: CHỈ GHI THÊM, không sửa, không xoá.
@@ -20,7 +24,7 @@ CREATE TABLE inventory (
 CREATE TABLE stock_movement (
     movement_id BIGSERIAL   PRIMARY KEY,
     product_id  INT         NOT NULL REFERENCES product,
-    move_type   TEXT        NOT NULL CHECK (move_type IN ('INIT', 'SALE', 'RECEIPT')),
+    move_type   TEXT        NOT NULL CHECK (move_type IN ('INIT', 'SALE', 'RECEIPT', 'TRANSFER_OUT', 'TRANSFER_IN')),
     qty_delta   INT         NOT NULL,   -- âm khi bán, dương khi nhập
     qty_after   INT         NOT NULL,   -- tồn ngay sau biến động này
     request_id  TEXT        UNIQUE,     -- mã yêu cầu từ client: gửi lại không bị trừ hai lần
@@ -61,4 +65,31 @@ CREATE TABLE handoff_rejected (
     reason      TEXT        NOT NULL CHECK (reason IN ('insufficient_stock', 'product_not_found')),
     qty_on_hand INT,                                -- tồn lúc từ chối (NULL nếu không có mã hàng)
     rejected_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Phiếu điều chuyển liên quan chi nhánh này (vòng 10, PT-16, Saga biên đạo). Chi nhánh là CN nguồn (quyết xuất hoặc huỷ)
+-- hoặc CN đích (quyết nhận). Bảng này cũng là OUTBOX của các bước chi nhánh làm: published_at IS NULL = bước hiện tại
+-- (status) chưa gửi lên topic `transfer`; relay gửi rồi mới đánh dấu (PT-03).
+CREATE TABLE transfer (
+    transfer_id  TEXT        PRIMARY KEY,
+    from_branch  INT         NOT NULL,
+    to_branch    INT         NOT NULL CHECK (to_branch <> from_branch),
+    product_id   INT         NOT NULL,   -- không khoá ngoại: CN đích có thể nhận phiếu trước bản ghi danh mục của mã mới
+    qty          INT         NOT NULL CHECK (qty BETWEEN 1 AND 1000),
+    -- Chỉ đi tới: REQUESTED -> SHIPPED -> RECEIVED; REQUESTED -> CANCELLED (huỷ hoặc quá hạn trước khi xuất)
+    status       TEXT        NOT NULL CHECK (status IN ('REQUESTED', 'SHIPPED', 'RECEIVED', 'CANCELLED')),
+    reason       TEXT        CHECK (reason IN ('cancelled', 'expired')),
+    expire_s     INT         NOT NULL CHECK (expire_s BETWEEN 10 AND 86400),
+    seen_at      TIMESTAMPTZ NOT NULL DEFAULT now(),  -- giờ CSDL NÀY lúc nhận phiếu: mốc đếm quá hạn (chỉ đo thời gian chờ)
+    movement_id  BIGINT,                              -- TRANSFER_OUT (CN nguồn) hoặc TRANSFER_IN (CN đích)
+    published_at TIMESTAMPTZ,                         -- NULL = bước của chi nhánh này chưa lên topic
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX transfer_unpublished ON transfer (transfer_id) WHERE published_at IS NULL;
+
+-- Tiến độ đọc topic của consumer (vòng 10; hiện chỉ `transfer`), ghi CÙNG transaction với lần áp: mất kết nối giữa
+-- chừng thì đọc lại đúng chỗ, áp lại lũy đẳng. IF NOT EXISTS: CSDL test chứa cả schema chi nhánh và bản sao.
+CREATE TABLE IF NOT EXISTS topic_progress (
+    topic       TEXT   PRIMARY KEY,
+    next_offset BIGINT NOT NULL
 );

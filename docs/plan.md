@@ -5,8 +5,8 @@ Mục tiêu trước mắt (đã xong ở vòng 8): xử lý hai câu hỏi củ
 
 ## 1. Tiến độ
 
-**Kế hoạch chính (vòng 0–8), vòng 9 và vòng 10 đã xong (vòng 10 chờ merge). Việc tiếp theo: việc nhỏ sau vòng 10 (mục
-5: không chặn quầy sau `heal` khi không có ghi hộ).** Vòng 9, 10 tăng tính ứng dụng thực tế (danh mục và giá do trụ sở
+**Kế hoạch chính (vòng 0–8), vòng 9, 10 đã xong, đã merge; vòng 11 (không chặn quầy sau `heal` khi không có ghi hộ)
+xong trên nhánh, chờ merge. Không còn lỗi mở (mục 6.3).** Vòng 9, 10 tăng tính ứng dụng thực tế (danh mục và giá do trụ sở
 quản lý, doanh thu, điều chuyển hàng giữa chi nhánh). Còn lại là mục 7 "Để sau" và chạy lại trên 2–3 máy thật.
 
 | Vòng | Phạm vi | Nhánh | Việc | Quy tắc | Kịch bản | Trạng thái |
@@ -23,7 +23,8 @@ quản lý, doanh thu, điều chuyển hàng giữa chi nhánh). Còn lại là
 | 7 | `infra`, `docs` | `infra/production-local` | Standby đồng bộ cho CSDL chi nhánh; vệ sinh vận hành; giám sát (tuỳ chọn); kiến trúc mục tiêu production trên giấy | PT-12 | K10a, K10b, K10c | xong, đã merge (PR #11); 142 test (131 + 11), `make config` đạt (thêm kiểm vòng 7); selftest dashboard 80/80, POS 40/40; K10a thiếu 0/113 lượt đã báo thành công, K10b sync p50 3,3 ms / async 2,7 ms, K10c đạt; K1–K15 chạy lại trên 3 node một máy (`docs/tests.md`); RAM 1,36 GB lúc nghỉ (28 container); giám sát đã cắt, ghi lên giấy (`docs/spec.md` mục 9) |
 | 8 | `replica`, `scripts`, `docs` | `chore/hardening` | `dead_letter`, `scripts/chaos-check.sh` có đo thời gian gián đoạn, chốt tài liệu | PT-06 | `chaos-check.sh` | xong, đã merge (PR #12); 163 test (142 + 21), `make config` đạt; selftest dashboard 83/83, POS 44/44; `make chaos-check` ĐẠT 9/9, mất 0 lượt đã báo thành công (bảng HA ở `docs/tests.md` mục 4); sink đọc tiếp sau khi có lại broker 14–15 giây (trước: 55–91 giây khi mất broker lâu); ba lỗi còn mở đã sửa, mục 6 gọn thành ba nhóm |
 | 9 | `branch`, `replica`, `infra`, `web` | `feat/catalog-pricing` | Trụ sở quản lý danh mục và giá, phát qua topic compacted `catalog`; lượt bán ghi giá tại thời điểm bán; tổng tiền ở POS, doanh thu theo chi nhánh trên dashboard | PT-15 | K16, K17 | xong, đã merge (PR #13); 205 test (163 + 42), `make config` đạt; selftest dashboard 92/92, POS 51/51; 375px không tràn; K16 đạt (3 POS thấy danh mục mới sau 196–273 ms), K17 đạt (CN2 bán giá cũ lúc cut, tự lên phiên bản mới 10,1 giây sau heal, doanh thu giữ giá cũ); `make chaos-check` 8/9, cut/heal KHÔNG ĐẠT vì quầy gián đoạn 2,7–4,6 giây do RECOVERING sau heal (mục 6.3), mất 0 lượt; ngoài kế hoạch đã duyệt: nginx cho CORS `PUT` |
-| 10 | `branch`, `replica`, `web` | `feat/transfer-saga` | Điều chuyển hàng giữa chi nhánh bằng Saga: gợi ý điều chuyển, xuất, đang đi đường, nhận, huỷ và bù (có thể tách 10a luồng chính, 10b huỷ/quá hạn/giao diện) | PT-16 | K18, K19, K20 | xong trên nhánh, chờ merge; 258 test (205 + 53), `make config` đạt (thêm kiểm topic `transfer`); selftest dashboard 99/99, POS 54/54; 375px không tràn; K18 đạt (tổng mã 2 giữ 394 ở 3 bản sao suốt xuất, đi đường, nhận), K19 đạt (quá hạn tự huỷ ở giây 33, huỷ trước khi xuất không đổi tồn, huỷ sau khi xuất 409), K20 đạt (cut lúc đi đường: tổng giữ nguyên 70 giây, heal thì CN2 nhận một lần sau 3,6 giây); K1, K2, K6, K16, K17 chạy lại đạt; `make chaos-check` 8/9 như vòng 9 (cut/heal KHÔNG ĐẠT vì RECOVERING sau heal, mục 6.3), mất 0; ngoài danh sách file đã duyệt: `scripts/net.sh` (kiểm hạ tầng topic `transfer`) |
+| 10 | `branch`, `replica`, `web` | `feat/transfer-saga` | Điều chuyển hàng giữa chi nhánh bằng Saga: gợi ý điều chuyển, xuất, đang đi đường, nhận, huỷ và bù (có thể tách 10a luồng chính, 10b huỷ/quá hạn/giao diện) | PT-16 | K18, K19, K20 | xong, đã merge (PR #14); 258 test (205 + 53), `make config` đạt (thêm kiểm topic `transfer`); selftest dashboard 99/99, POS 54/54; 375px không tràn; K18 đạt (tổng mã 2 giữ 394 ở 3 bản sao suốt xuất, đi đường, nhận), K19 đạt (quá hạn tự huỷ ở giây 33, huỷ trước khi xuất không đổi tồn, huỷ sau khi xuất 409), K20 đạt (cut lúc đi đường: tổng giữ nguyên 70 giây, heal thì CN2 nhận một lần sau 3,6 giây); K1, K2, K6, K16, K17 chạy lại đạt; `make chaos-check` 8/9 như vòng 9 (cut/heal KHÔNG ĐẠT vì RECOVERING sau heal, mục 6.3), mất 0; ngoài danh sách file đã duyệt: `scripts/net.sh` (kiểm hạ tầng topic `transfer`) |
+| 11 | `branch`, `docs` | `fix/recovering-after-heal` | Không chặn quầy sau `heal`/`unpause` khi không có ghi hộ: chi nhánh đang ONLINE chỉ quay lại RECOVERING khi thấy lượt PENDING; PT-14 viết lại (ngoại lệ thứ hai: ghi hộ tới sau khi ONLINE áp muộn theo cùng luật) | PT-14 | K3, K4, K14, K15, `chaos-check.sh` | xong trên nhánh, chờ merge; 263 test (258 + 5); `make chaos-check` **ĐẠT 9/9** (cut/heal quầy 0,0, mất 0; chạy lại cut 0,0); K3/K4: 98/98 lượt bán, không RECOVERING; K14 không ghi hộ ONLINE ngay (trước 5,0 giây), có ghi hộ như cũ (4,6), cửa sổ áp muộn đo được 1,7–1,9 giây; K15 ba biến thể đạt; chỉ sửa `next_recovery_state`, cộng `docs/demo.md` K4, K14 (đã duyệt) |
 
 Xong một vòng thì sửa cột "Trạng thái" ở bảng này, dòng "Vòng tiếp theo" ở trên, và các bảng trạng thái trong
 [tests.md](tests.md).
@@ -396,16 +397,26 @@ phương án ở `docs/spec.md`.
 Xong khi: K18–K20 đạt; K1–K17 vẫn đạt; `make chaos-check` giữ 8/9 như vòng 9 (cut/heal KHÔNG ĐẠT vì lỗi mở ở mục 6.3,
 có từ vòng 6; các kịch bản khác ĐẠT, mất 0); `make check` xanh.
 
-### Việc nhỏ sau vòng 10 – Không chặn quầy sau `heal` khi không có ghi hộ (chưa đánh số)
+### Vòng 11 – Không chặn quầy sau `heal` khi không có ghi hộ (`fix/recovering-after-heal`)
 
 Vì sao: lỗi mở ở mục 6.3. Sau `make heal N=b`, CN2 vào RECOVERING vài giây (đa số bản sao còn kết luận OFFLINE) và trả
 `503 branch_recovering` 2–5 giây, dù không có lượt ghi hộ nào; `make chaos-check` cut/heal vì vậy KHÔNG ĐẠT từ vòng 9.
-Chọn một trong hai, duyệt ở `/plan-task` của việc này:
+Hai hướng đã cân nhắc:
 - Chi nhánh chỉ vào (hoặc ở lại) RECOVERING khi có ghi hộ PENDING thật ở một bản sao gọi được; `accepting` một mình
   không đủ. Phải đổi PT-14 ở `docs/spec.md` (và chấp nhận một lượt ghi hộ tới đúng lúc chi nhánh vừa ONLINE sẽ áp sau
   lượt bán mới), sửa `next_recovery_state` và test chuyển trạng thái.
 - Hoặc nới tiêu chí cut/heal của `scripts/chaos-check.sh`, kèm lý do: trong lúc chia mạng quầy đã bán tại chỗ, chặn thêm
   3–5 giây sau `heal` không thêm bảo đảm nào.
+
+Đã chọn ở `/plan-task` (01/12/2026): hướng thứ nhất, sửa đúng gốc, không nới chaos-check. Chi nhánh **đang ONLINE**
+chỉ quay lại RECOVERING khi thấy lượt PENDING; **đang RECOVERING** (vừa khởi động, K15) giữ luật cũ: còn bản sao
+`accepting` thì chờ. K14 (`unpause`) theo cách (a): không phân biệt "bị cô lập" với "bị đóng băng"; lượt ghi hộ đang bay
+lúc `unpause` được áp ở lần kéo kế tiếp, sau lượt bán mới (ngoại lệ thứ hai của PT-14, `docs/spec.md` mục 6), vẫn đúng
+một lần, thiếu hàng thì REJECTED. Chỉ đổi `next_recovery_state`; bản sao (`accepting`, PT-13), POS, `chaos-check.sh`
+giữ nguyên.
+
+Xong khi: `make check` xanh; `make chaos-check` ĐẠT 9/9 (cut/heal: quầy gián đoạn 0, mất 0); K3, K4, K14 (không và có
+ghi hộ), K15 (cả biến thể REJECTED, hai nơi cùng ghi) chạy tay, có số cửa sổ áp muộn.
 
 ## 6. Giả định, giới hạn, lỗi còn mở
 
@@ -458,11 +469,11 @@ Lịch sử từng lần kiểm nằm trong git (bản trước vòng 8 của fi
 
 ### 6.3. Lỗi còn mở
 
-- **cut/heal của `make chaos-check` không còn "quầy không gián đoạn"** (vòng 9, đo 30/11/2026: 4,0; 2,7; 4,6 giây, 3/3
+Không còn lỗi mở. Lỗi đã sửa gần nhất:
+- ~~**cut/heal của `make chaos-check` không còn "quầy không gián đoạn"** (vòng 9, đo 30/11/2026: 4,0; 2,7; 4,6 giây, 3/3
   lần; mất 0). Sau `make heal N=b`, bản sao A, C còn kết luận CN2 OFFLINE vài giây nên chi nhánh vào RECOVERING (PT-14,
-  vòng 6) và trả `503 branch_recovering` 2–4 giây. Hành vi này có từ vòng 6 (`docs/spec.md` mục 6, "make heal sau khi đa
-  số đã kết luận OFFLINE"); vòng 8 đạt vì tiến trình bán dừng trước cửa sổ đó. Chưa sửa: hoặc đổi PT-14 (không vào
-  RECOVERING khi chưa có lượt ghi hộ nào), hoặc chaos-check chấp nhận cửa sổ RECOVERING sau `heal` cho cut; cả hai cần duyệt.
+  vòng 6) và trả `503 branch_recovering` 2–4 giây.~~ Sửa ở vòng 11: chi nhánh đang ONLINE chỉ quay lại RECOVERING khi
+  thấy lượt ghi hộ PENDING (`next_recovery_state`, PT-14 viết lại); cut/heal quầy gián đoạn 0 (`docs/tests.md` mục 4).
 
 Ba lỗi giao cho vòng 8 đã xử lý:
 - (a) `query_nodes` ép `clock_offset_ms` `::int` (đồng hồ chi nhánh lệch quá ~24 ngày thì tràn): đổi sang `bigint`, kèm

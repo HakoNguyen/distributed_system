@@ -50,7 +50,7 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
 - Màu và font đặt bằng biến CSS ở `:root`.
 - Màn hình hẹp: cột grid chứa bảng phải là `minmax(0, 1fr)` (không dùng `1fr` trần), bảng rộng cuộn trong
   `.table-wrap`; nếu không, bảng `white-space: nowrap` kéo cả trang tràn ngang. Kiểm ở cỡ 375px.
-- Cảnh báo (vòng 6b, danh mục D-01..D-24, P-01..P-12 ở `docs/demo.md` mục 5): dashboard `alertsFrom(input, now)` tính
+- Cảnh báo (vòng 6b, danh mục D-01..D-26, P-01..P-12 ở `docs/demo.md` mục 5): dashboard `alertsFrom(input, now)` tính
   cảnh báo gốc từ overview, digest mọi bản sao, `/cn<N>/api/status`, dò cổng; mỗi sự cố một id cố định, hệ quả (`parent`)
   gộp vào "kéo theo"; `trackAlerts(state, alerts, now)` chống nháy (`ALERT_CONFIRM`), mốc "từ" (server, hoặc "~" trang
   thấy), `hold`/`ttl`, nhật ký sự cố (`localStorage` `minigo.incidents`, thẻ "Nhật ký sự cố" ở tab Hệ thống). Dải
@@ -72,5 +72,15 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   `latestCatalog` (bản sao đang trả lời và mọi digest), chi nhánh cũ `catalogLag`; cảnh báo D-23 (gộp vào `branch:N`),
   D-24 (gộp vào `sink-lost:X`). Tồn kho gắn nhãn "Ngừng bán".
 - `routers/*.py` trả trang với `Cache-Control: no-cache`: build lại image là trình duyệt thấy giao diện mới.
+- Điều chuyển (vòng 10, PT-16): dashboard tab `#dieu-chuyen` (form tạo phiếu `#tr-form`: từ, tới, mặt hàng, số lượng,
+  hạn xuất; `PUT api/transfer/{id}` qua `putJSON`, id do trang sinh `newTransferId`; bảng `#tr-table`, nút Huỷ chỉ khi
+  phiếu còn chờ xuất: `POST api/transfer/{id}/cancel` qua `sendJSON`); thẻ "Cần đặt thêm hàng" có nút gợi ý dưới tên mặt
+  hàng (`suggestTransfers`: nguồn thừa nhiều nhất, giữ lại gấp đôi ngưỡng; bỏ chỗ đã có phiếu đang mở), bấm thì điền form
+  và mở tab; tab Tồn kho cột "Đang đi đường" (`in_transit`), "Toàn chuỗi" gồm hàng đang đi đường; ô `#kpi-total` ghi "gồm n
+  đang đi đường"; chữ trạng thái `transferText`; cảnh báo D-25 (`transfer-stuck:<id>`, `TRANSFER_STUCK_S` 60, gộp vào
+  `branch:<CN đích>`), D-26 (`transfer-expired:<id>`, ttl 5 phút). POS: dải `#transfers` đầu cột trái (`transferActions`:
+  CN nguồn nút Xuất khi phiếu chờ xuất, CN đích nút Nhận khi đã biết phiếu đã xuất), đọc `api/transfer` sau khi
+  inventory, status trả lời (lỗi thì giữ danh sách cũ, không tính là chi nhánh lỗi), chi nhánh không trả lời thì ẩn; nút
+  khoá khi không ở chế độ `local`. Xuất/Nhận lũy đẳng theo phiếu: lỗi mạng thì bấm lại an toàn.
 
 Quy tắc chung xem CLAUDE.md ở gốc repo.

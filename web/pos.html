@@ -109,6 +109,16 @@
   .demo summary { cursor: pointer; }
   #bulk { margin-top: .5rem; border: 1px solid var(--rule); background: #fff; border-radius: 8px; padding: .4rem .8rem; font-weight: 600; color: var(--ink); }
   #selftest { display: none; margin: .5rem 1rem; padding: .4rem .7rem; border-radius: 8px; font-size: .85rem; font-weight: 600; }
+  /* ---------- Điều chuyển (vòng 10): phiếu cần xuất, sắp đến ---------- */
+  #transfers { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--rule); }
+  #transfers:empty { display: none; }
+  #transfers li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; padding: .55rem 1rem; border-bottom: 1px solid var(--rule);
+                  background: var(--pending-bg); color: var(--ink); font-size: .9rem; }
+  #transfers li:last-child { border-bottom: 0; }
+  #transfers li.wait { background: #FAFBFC; color: var(--muted); }
+  #transfers li span { flex: 1 1 14rem; min-width: 0; }
+  #transfers button { border: 0; border-radius: 8px; padding: .4rem .9rem; font-weight: 700; background: var(--c); color: #fff; white-space: nowrap; }
+  #transfers button:disabled { opacity: .45; cursor: not-allowed; }
 
   @media (max-width: 900px) {
     .layout { grid-template-columns: minmax(0, 1fr); padding: 1rem; }   /* 1fr trần: bảng hàng kéo cả trang tràn ngang */
@@ -127,6 +137,7 @@
 
 <div class="layout">
   <section class="panel">
+    <ul id="transfers" aria-label="Phiếu điều chuyển" aria-live="polite"></ul>
     <div class="toolbar">
       <div class="seg" role="radiogroup" aria-label="Loại phiếu">
         <button type="button" role="radio" data-mode="sale" aria-checked="true">Bán hàng</button>
@@ -241,6 +252,48 @@ const canSell = (p) => !!p && p.active !== false;
 function ticketTotal(lines, list) {
   return lines.reduce((sum, l) => sum + l.qty * (list.find((p) => p.product_id === l.product_id)?.price ?? 0), 0);
 }
+
+// Điều chuyển (vòng 10, PT-16): việc của quầy với một phiếu. CN nguồn bấm Xuất khi còn chờ xuất; CN đích bấm Nhận khi đã
+// biết phiếu đã xuất (hàng tới trước tin thì chờ có mạng). Phiếu đã xong, đã huỷ thì không hiện. Hàm thuần: selftest.
+function transferActions(t, branch) {
+  const what = `${t.qty} ${t.name}`;
+  if (t.from_branch === branch && t.status === "REQUESTED") return { action: "ship", text: `Cần xuất ${what} cho CN${t.to_branch}` };
+  if (t.from_branch === branch && t.status === "SHIPPED") return { action: null, text: `Đã xuất ${what} cho CN${t.to_branch}, đang đi đường` };
+  if (t.to_branch === branch && t.status === "REQUESTED") return { action: null, text: `CN${t.from_branch} sẽ chuyển ${what}: chờ CN${t.from_branch} xuất` };
+  if (t.to_branch === branch && t.status === "SHIPPED") return { action: "receive", text: `Sắp đến: ${what} từ CN${t.from_branch}` };
+  return null;
+}
+const TRANSFER_ERR = {
+  transfer_not_shippable: "Phiếu đã huỷ (huỷ hoặc quá hạn trước khi xuất), không xuất nữa.",
+  transfer_not_receivable: "Chi nhánh chưa nhận được tin phiếu đã xuất; chờ có mạng rồi nhận.",
+  transfer_not_found: "Chi nhánh chưa có phiếu này.",
+  product_not_found: "Mã hàng chưa có trong danh mục chi nhánh; chờ danh mục cập nhật rồi nhận.",
+  branch_recovering: "Chi nhánh đang phục hồi (áp ghi hộ); thử lại sau vài giây.",
+};
+let transfers = [];
+function renderTransfers() {
+  const rows = transfers.map((t) => ({ t, a: transferActions(t, BRANCH) })).filter((x) => x.a);
+  document.getElementById("transfers").innerHTML = rows.map(({ t, a }) => `<li class="${a.action ? "" : "wait"}">
+    <span><b>Điều chuyển</b> · ${esc(a.text)} <small>(phiếu ${esc(t.transfer_id.slice(0, 8))})</small></span>
+    ${a.action ? `<button type="button" data-${a.action}="${esc(t.transfer_id)}" ${currentMode() === "local" ? "" : "disabled"}>${a.action === "ship" ? "Xuất" : "Nhận"}</button>` : ""}</li>`).join("");
+}
+document.getElementById("transfers").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button[data-ship], button[data-receive]");
+  if (!b) return;
+  const step = b.dataset.ship ? "ship" : "receive", id = b.dataset.ship || b.dataset.receive;
+  b.disabled = true;
+  try {
+    // Lũy đẳng theo phiếu (request_id '<id>:OUT|IN' ở server): lỗi mạng thì bấm lại không trừ hay cộng hai lần
+    const r = await post(`api/transfer/${encodeURIComponent(id)}/${step}`);
+    toast(`${step === "ship" ? "Đã xuất" : "Đã nhận"} hàng phiếu ${id.slice(0, 8)}${r.replayed ? " (đã ghi từ trước)" : ""}. Tồn còn ${r.qty_on_hand}.`);
+  } catch (e) {
+    const err = e.data?.detail?.error;
+    toast(err === "insufficient_stock" ? `Không đủ hàng để xuất: chỉ còn ${e.data.detail.qty_on_hand}.`
+      : TRANSFER_ERR[err] ?? (e.status ? `Không ${step === "ship" ? "xuất" : "nhận"} được (mã lỗi ${e.status}).`
+      : "Chưa rõ đã ghi chưa (mất kết nối); bấm lại an toàn, không trừ hay cộng hai lần."), true);
+  }
+  refresh();
+});
 
 let products = [];             // từ api/inventory
 let mode = "sale";             // "sale" | "receipt"
@@ -617,6 +670,9 @@ async function refresh() {
     fails = 0; recovery = st.recovery; central = null; lastSt = st; localError = null; slow = false;
     showProducts(inv);
     renderLink(st);
+    // Phiếu điều chuyển (vòng 10): đọc riêng, lỗi thì giữ danh sách cũ, không tính là chi nhánh lỗi
+    transfers = await fetch(gi === 0 ? "api/transfer" : apiUrl(gates[gi], PREFIX, "api/transfer"), { cache: "no-store", signal: AbortSignal.timeout(4000) })
+      .then((r) => (r.ok ? r.json() : transfers)).catch(() => transfers);
   } catch (e) {
     // call() vừa chuyển cổng thì đã tự báo và không tính là chi nhánh lỗi; lần làm mới sau đi cổng mới
     if (!e.gateSwitched) { fails++; slow = !!e.slow; }
@@ -627,6 +683,8 @@ async function refresh() {
   if (m === "handoff" && mode !== "sale" && !cart.some((l) => l.uncertain)) { mode = "sale"; renderProducts(); }   // ghi hộ chỉ có bán
   showAlerts();
   if (m !== lastMode) { lastMode = m; renderCart(); }
+  if (m !== "local") transfers = [];   // chi nhánh không trả lời: không hiện phiếu cũ với nút bấm
+  renderTransfers();
 }
 
 // P-09: dò mọi cổng vào (chỉ khi mở qua nginx); lỗi thì ghi lúc lỗi đầu, trả lời lại thì xoá
@@ -810,6 +868,17 @@ function selftest() {
     const l = posAlerts(pctx({ st }), now, {});
     return l.length === 1 && l[0].id === "relay" && l[0].text.includes("danh mục");
   });
+
+  // Vòng 10 (PT-16): việc của quầy với phiếu điều chuyển
+  const tf = (o) => ({ transfer_id: "abcdef1234", from_branch: 1, to_branch: 2, product_id: 2, name: "Mì", qty: 30, status: "REQUESTED", ...o });
+  T("CN nguồn: phiếu chờ xuất có nút Xuất; đã xuất thì chỉ báo đang đi đường", () =>
+    transferActions(tf(), 1).action === "ship" && transferActions(tf({ status: "SHIPPED" }), 1).action === null);
+  T("CN đích: chờ CN nguồn xuất thì không có nút; đã xuất thì có nút Nhận", () =>
+    transferActions(tf(), 2).action === null && transferActions(tf({ status: "SHIPPED" }), 2).action === "receive" &&
+    transferActions(tf({ status: "SHIPPED" }), 2).text.includes("từ CN1"));
+  T("phiếu đã nhận, đã huỷ, hoặc không liên quan chi nhánh thì không hiện", () =>
+    transferActions(tf({ status: "RECEIVED" }), 2) === null && transferActions(tf({ status: "CANCELLED" }), 1) === null &&
+    transferActions(tf(), 3) === null);
 
   const failed = r.filter(([, ok]) => !ok);
   const el = document.getElementById("selftest");

@@ -17,5 +17,10 @@ SQL khởi tạo PostgreSQL 16. Mục cần đọc: `docs/db.md`.
   Chế độ đồng bộ đặt bằng `ALTER SYSTEM` (`scripts/db.sh`), không nằm trong file nào ở đây. `docs/db.md` mục 2.
 - Postgres chỉ chạy các file này khi volume trống. Sửa xong phải `make reset` trên mọi máy.
 - Không có migrate.py: demo dựng lại từ đầu được, không cần nâng cấp dữ liệu cũ.
+- Vòng 10 (điều chuyển, PT-16): `branch.sql`: `inventory.transfer_out_total`, `transfer_in_total`; `move_type` thêm
+  TRANSFER_OUT, TRANSFER_IN (CHECK giá giữ: chỉ SALE có giá); bảng `transfer` (phiếu liên quan chi nhánh, cũng là outbox
+  của bước, `published_at`). `replica.sql`: `inventory_snapshot` thêm hai bộ đếm (không nằm trong dấu vân tay), bảng
+  `transfer_snapshot`. Cả hai: `topic_progress` (`CREATE TABLE IF NOT EXISTS`: CSDL test chứa cả hai schema, tên bảng
+  không được trùng, nên bảng phiếu ở bản sao tên khác).
 
 Quy tắc chung xem CLAUDE.md ở gốc repo.

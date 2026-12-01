@@ -210,7 +210,7 @@ docker compose exec branch_api sh tre.sh on 300 100.64.0.1
 # bỏ:                ... sh tre.sh off
 ```
 
-## 5. Kịch bản K1–K17
+## 5. Kịch bản K1–K20
 
 Từ vòng 4 hai màn hình được làm lại theo thao tác nghiệp vụ. Dashboard trụ sở có thanh bên
 (menu, bản sao đang trả lời, trạng thái đồng bộ tóm tắt) và bốn tab; tab đang mở nằm trong địa chỉ
@@ -271,6 +271,9 @@ Bảng tóm tắt: **kịch bản nào chứng minh tính chất gì, nhìn ở 
 | K15 | Chi nhánh sập vẫn bán (ghi hộ) | Dừng `branch_api`, `branch_db` của B; bán 5 đơn ở POS qua cổng vào; bật lại | POS `localhost/cn2/` (dải trạng thái, dải đỏ "bị từ chối"); bảng chi nhánh (cột Ghi hộ), dải sự cố | POS "chờ" → "Đang ghi hộ qua trung tâm (bản sao A)"; bật lại: "Chi nhánh đang phục hồi", rồi bán tại chỗ; cột Ghi hộ "chờ 5" → "đã áp 5"; 3 dấu vân tay khớp. Biến thể: lượt vượt tồn thật thành REJECTED |
 | K16 | Danh mục, giá phát từ trụ sở (một nguồn ghi) | Tab Danh mục: thêm mã 21, đổi giá mã 2; bán ở CN2 | POS 3 chi nhánh (cột Giá, "Danh mục phiên bản N"); Tổng quan ô "Doanh thu hôm nay", cột Doanh thu, Danh mục | Trong dưới 1 giây cả 3 quầy có mã 21 và giá mới; phiếu tính tổng tiền theo giá mới; doanh thu CN2 tăng đúng số; 3 dấu vân tay khớp |
 | K17 | Chi nhánh mất mạng bán bằng danh mục cũ, tự cập nhật | `make cut N=b`, đổi giá mã 2, bán ở `:8011`; `make heal N=b` | POS `:8011` (giá, P-12); bảng chi nhánh cột Danh mục; `event_log.unit_price` | CN2 bán giá cũ, "CN2 mất liên lạc" kéo theo "dùng danh mục cũ"; heal thì CN2 lên phiên bản mới trong ~10 giây; doanh thu giữ giá cũ cho lượt lúc mất mạng |
+| K18 | Điều chuyển hàng (Saga), tồn toàn chuỗi bảo toàn | Tổng quan: bấm gợi ý "Chuyển n từ CN1" ở "Cần đặt thêm hàng", **Tạo phiếu**; POS CN1 **Xuất**; POS CN2 **Nhận** | Tab Tồn kho cột "Đang đi đường", "Toàn chuỗi"; ô "Tồn toàn chuỗi"; tab Điều chuyển; dải trên POS | Tổng toàn chuỗi của mã không đổi từ đầu tới cuối; "Đang đi đường" 0 → n → 0; phiếu "Chờ CN1 xuất" → "Đang đi đường" → "CN2 đã nhận" ở cả 3 bản sao |
+| K19 | Huỷ, quá hạn trước khi xuất (bước bù); sau khi xuất không huỷ | Tạo phiếu hạn 30 giây, không xuất; tạo phiếu khác, **Huỷ**; phiếu thứ ba: Xuất rồi Huỷ | Tab Điều chuyển (trạng thái, thông báo dưới form); dải cảnh báo (D-26); tồn CN nguồn | Phiếu 1 "Quá hạn, CN1 tự huỷ" sau ~30–35 giây, D-26; phiếu 2 "Đã huỷ"; tồn CN1 không đổi (không giữ chỗ); phiếu 3: "đã xuất (bước then chốt): không huỷ được" |
+| K20 | CN đích mất mạng lúc hàng đang đi đường | `make cut N=b`, CN1 **Xuất**; chờ 70 giây; `make heal N=b`; POS CN2 **Nhận** | POS `:8011`; dải cảnh báo (D-25 gộp dưới "CN2 mất liên lạc"); cột "Đang đi đường" | Suốt lúc cắt tổng không đổi, đang đi đường = n; CN2 chưa thấy nút Nhận; heal: CN2 thấy "Sắp đến" sau ~2 giây, nhận một lần, bấm lại không cộng thêm; 3 dấu vân tay khớp |
 | K14 | Chậm hay chết, kết luận theo đa số | Pause rồi kill `branch_api` của B; biến thể chỉ cắt CN2 → bản sao A | Bảng chi nhánh (Tổng quan), dải sự cố; tab Hệ thống, bảng kỹ thuật chi nhánh cột "Góc nhìn từng bản sao", "Kết luận (đa số)" | Cả hai ca đi Nghi ngờ rồi Mất liên lạc; biến thể: góc nhìn A "mất", kết luận vẫn "sống" |
 
 Trên sơ đồ đồng bộ khi chạy lại K1–K9 (22/11/2026, 3 node một máy, `make local-reset` sau vòng 4). Đã kiểm trên
@@ -345,7 +348,9 @@ Quy ước:
 | D-22 | Có bản sao có `last_dead_letter_at` trong 5 phút gần nhất (vòng 8; `digest` mọi bản sao, mở thẳng: của bản sao đó) | 5 phút | vàng | "Bản sao A, B, C bỏ qua n thông điệp hỏng trên Redpanda (dead_letter)" (một dòng cho mọi bản sao, n = số lớn nhất) · `last_dead_letter_at` sớm nhất trong các bản sao còn trong 5 phút | — | 5 phút sau thông điệp hỏng mới nhất (tổng số vẫn ở tab Hệ thống) | có | bơm thông điệp hỏng bằng `rpk topic produce` (mục "Thông điệp hỏng") |
 
 | D-23 | Phiên bản danh mục chi nhánh theo heartbeat (`nodes[].catalog_version`) thấp hơn phiên bản mới nhất trang biết (lớn nhất của bản sao đang trả lời và digest mọi bản sao) (vòng 9) | liên tục 30 giây (heartbeat 5 giây một lần: vừa đổi danh mục thì vài giây đầu là bình thường) | vàng | "CN2 dùng danh mục cũ (phiên bản 2, mới nhất 3)" · ~trang thấy | — | chi nhánh báo phiên bản mới | có | K17 (gộp dưới D-09 "CN2 mất liên lạc") |
-| D-24 | Consumer danh mục của bản sao X (`digest.catalog.failing_since`) không đọc được topic `catalog` từ 15 giây (vòng 9) | 15 giây (`BROKER_ALERT_S`) | vàng | "Bản sao X không đọc được topic catalog (danh mục), đang dùng phiên bản N" · `failing_since` | — (là hệ quả của D-03, D-02) | đọc lại được | có | K7b, K9 (gộp dưới D-02), K3 mở thẳng `:8010` |
+| D-24 | Consumer danh mục của bản sao X (`digest.catalog.failing_since`) không đọc được topic `catalog` từ 15 giây (vòng 9; từ vòng 10 consumer này đọc cả topic `transfer`) | 15 giây (`BROKER_ALERT_S`) | vàng | "Bản sao X không đọc được topic catalog (danh mục), đang dùng phiên bản N" · `failing_since` | — (là hệ quả của D-03, D-02) | đọc lại được | có | K7b, K9 (gộp dưới D-02), K3 mở thẳng `:8010` |
+| D-25 | Phiếu điều chuyển SHIPPED mà `age_s` (giây từ lúc bản sao đang trả lời nhận bản ghi `SHIPPED`) ≥ 60 (`TRANSFER_STUCK_S`, số cho demo), vòng 10 | 60 giây | vàng | "Phiếu ab12cd34: CN1 đã xuất 2 phút, CN2 chưa nhận (20 Nước suối 500ml)" · lúc bản sao nhận `SHIPPED` | gộp vào `branch:<CN đích>` (D-09, D-10) | CN đích nhận | có | K20 (gộp dưới "CN2 mất liên lạc") |
+| D-26 | Phiếu CANCELLED vì `expired` trong 5 phút gần nhất (`TRANSFER_EXPIRED_S`), vòng 10 | 5 phút | vàng | "Phiếu ab12cd34 quá hạn, CN1 đã tự huỷ (chưa xuất 10 Cà phê sữa lon 235ml cho CN3)" · lúc bản sao nhận `CANCELLED` | — | 5 phút sau (phiếu vẫn ở tab Điều chuyển) | có | K19 |
 
 **POS.** Dải trạng thái `#link` dưới tên chi nhánh thành danh sách cảnh báo (thay cho `#link` và `#note` cũ), xếp
 như dashboard; không có cảnh báo thì như cũ ("Mọi lượt bán đã gửi lên trung tâm" / "Đang gửi n sự kiện"). POS không
@@ -385,6 +390,8 @@ giây tính từ lúc gây lỗi, đo 27/11/2026, 3 node một máy):
 | K15 | "CN2 nghi ngờ" (8), đỏ "CN2 mất liên lạc" kéo theo "5 lượt ghi hộ chờ áp" (19) | POS: đỏ "Không gọi được chi nhánh" (3), "Đang ghi hộ qua trung tâm (bản sao A): 5 lượt chờ" (18) | ~9 giây sau `start`; RECOVERING dưới 2 giây nên có lần không kịp hiện "đang phục hồi" |
 | K10a, K10b | Mất primary CN2: "CN2 nghi ngờ" nếu promote chậm quá ~8 giây (đo: SUSPECT 2 giây, không tới OFFLINE vì promote xong ở giây 10); sau promote, trước rejoin: vàng "CSDL CN2 không có standby: mất primary lúc này là mất dữ liệu" (D-21). Dừng standby ở chế độ đồng bộ: **đỏ** "… chạy đồng bộ mà không có standby: lượt bán đang treo" | POS: P-11 như D-21; lượt bán treo thì "Chưa rõ đã ghi chưa", giữ `request_id` | D-21, P-11 tắt 1–3 giây sau khi standby streaming lại |
 | K17 | "CN2 nghi ngờ", rồi đỏ "CN2 mất liên lạc" kéo theo "CN2 dùng danh mục cũ" (sau 30 giây) | POS `:8011`: "Bản sao máy A, C mất liên lạc", "Danh mục chưa cập nhật được … phiên bản 2" (15 giây), "n sự kiện chưa gửi" | ~10 giây sau `heal` (danh mục), cột Danh mục hết "(cũ)" ở heartbeat kế tiếp |
+| K19 | Phiếu quá hạn: vàng "Phiếu … quá hạn, CN1 đã tự huỷ (chưa xuất …)" ngay khi bản sao nhận bản ghi `CANCELLED` (~30–35 giây sau khi tạo phiếu hạn 30 giây) | — | 5 phút sau |
+| K20 | "CN2 nghi ngờ", đỏ "CN2 mất liên lạc" kéo theo "phiếu … chưa nhận" (D-25, sau 60 giây kể từ lúc xuất) | POS `:8011`: như K3; phiếu vẫn "chờ CN1 xuất" (chưa có nút Nhận) | D-25 tắt khi CN2 nhận (~4 giây sau `heal`, gồm vài giây RECOVERING) |
 | K15 REJECTED | "CN2: 1 sự kiện chờ gửi lên Redpanda (relay không chạy?)" (15 giây sau khi giết relay); sau khi bật lại: đỏ "CN2: 1 lượt ghi hộ bị TỪ CHỐI khi áp lại (mã 11 ×10, tồn thật 2)" | POS: "n sự kiện chưa gửi" (10); đỏ "Lượt ghi hộ bị TỪ CHỐI …" kèm nút **Đã biết** | dashboard: 5 phút sau lượt bị từ chối; POS: khi bấm Đã biết |
 | D-15 | "Bản sao C không liên lạc được"; 60 giây sau khi chi nhánh bật lại: "CN2 phục hồi chưa đủ: chưa gom được ghi hộ từ bản sao C" | POS: "Phục hồi chưa đủ …" | 7 giây sau khi bật `replica_api` C |
 | P-10 | — | POS `:8011` khi dừng `branch_db`: đỏ "Không đọc được dữ liệu của chính chi nhánh" (5) | khi `branch_db` chạy lại |
@@ -963,7 +970,93 @@ nhánh có thể bán khác giá nhau vài giây (mất mạng thì lâu hơn), 
 3.500; CN2 bán 2 lượt 4.000 (danh mục 2, `failing_since` sau 5 giây); dashboard A thấy CN2 OFFLINE, phiên bản 2, mới
 nhất 3; `heal`: CN2 phiên bản 3 sau 10,1 giây, lượt sau đó 3.500; 3 bản sao cùng doanh thu CN2, dấu vân tay khớp.
 
-### Một ngày ở MiniGo (kịch bản tổng hợp, vòng 9)
+### K18. Điều chuyển hàng giữa chi nhánh: luồng chính (vòng 10, PT-16)
+
+Mở sẵn: dashboard `http://localhost/` (cổng A); POS CN1 `localhost/cn1/`, CN2 `localhost/cn2/`. Dựng tình huống (một lần):
+POS CN1 nhập 100 gói mã 2; POS CN2 bán 30 gói mã 2 (CN2 còn 38, dưới ngưỡng 50). Không bán mã 2 trong lúc làm để thấy
+tổng đứng yên.
+
+**Làm:**
+1. Tổng quan, thẻ "Cần đặt thêm hàng": dòng CN2 · Mì gói có nút **Chuyển 62 từ CN1** (CN1 thừa nhiều nhất, giữ lại gấp đôi
+   ngưỡng; đủ đưa CN2 lên gấp đôi ngưỡng). Bấm: tab Điều chuyển mở với form đã điền; bấm **Tạo phiếu**.
+2. POS CN1: dải vàng "Điều chuyển · Cần xuất 62 Mì gói … cho CN2", bấm **Xuất**. Bấm lần nữa (giả lập POS gửi lại).
+3. POS CN2: dải "Sắp đến: 62 Mì gói … từ CN1", bấm **Nhận** (bấm hai lần).
+
+**Thấy:**
+- Phiếu tới POS CN1 trong dưới 1 giây (đo: 0,03 giây sau `PUT`), CN2 cũng thấy ("chờ CN1 xuất", chưa có nút).
+- Sau Xuất: tab Tồn kho, mã 2: CN1 214 → 152, "Đang đi đường" 62, "Toàn chuỗi" **không đổi** (394); ô "Tồn toàn chuỗi"
+  ghi "gồm 62 đang đi đường"; tab Điều chuyển "Đang đi đường, chờ CN2 nhận". Bấm Xuất lần hai: thông báo "(đã ghi từ
+  trước)", tồn không trừ thêm.
+- Sau Nhận: CN2 38 → 100, "Đang đi đường" về "–", tổng vẫn 394; phiếu "CN2 đã nhận" ở cả 3 bản sao (và ở CN1); 3 dấu
+  vân tay khớp. Tab Sự kiện có hai dòng −62 (CN1) và +62 (CN2); doanh thu không đổi (điều chuyển không có giá).
+
+**Nói:** Đây là giao dịch trải trên hai CSDL. 2PC thì một bên mất mạng là cả hai chờ, tồn bị khoá; MiniGo dùng **Saga
+biên đạo**: mỗi bước là một transaction cục bộ ở đúng chủ của nó (CN1 quyết xuất, CN2 quyết nhận), các bước nối nhau
+qua topic `transfer`, không có HQ điều phối (bảng phương án ở `docs/spec.md` mục 3). "Đang đi đường" không phải bảng
+riêng mà là hai bộ đếm nằm trong ô tồn (đã xuất, đã nhận), merge cùng ô như mọi số tồn, nên tổng bảo toàn ở mọi bản sao
+dù tin xuất và tin nhận tới theo thứ tự nào (PT-16).
+
+Đo ngày 01/12/2026 (3 node một máy, sau `make local-reset`, chạy bằng API như các lời gọi của dashboard và POS): phiếu
+62 gói mã 2 CN1 → CN2; lấy mẫu `/api/inventory` của 3 bản sao 249 lần trong lúc chờ, sau khi xuất, sau khi nhận: tổng mã
+2 luôn 394 ở cả A, B, C; đang đi đường 0 → 62 → 0; xuất lại, nhận lại trả `replayed`; sổ cái CN2 đúng một
+`TRANSFER_IN` (`request_id` `<phiếu>:IN`), không có giá.
+
+### K19. Huỷ hoặc quá hạn trước khi xuất; đã xuất thì không huỷ được (vòng 10, PT-16)
+
+Mở sẵn: dashboard tab Điều chuyển; POS CN1.
+
+**Làm:**
+1. Tạo phiếu CN1 → CN3, mã 5, 10 lon, **Hạn xuất 30** giây. Không bấm Xuất. Chờ ~35 giây.
+2. Tạo phiếu thứ hai (hạn mặc định 600), bấm **Huỷ** ở dòng của nó.
+3. Tạo phiếu thứ ba; POS CN1 bấm **Xuất**; dashboard bấm **Huỷ** (nút đã ẩn: gửi bằng `curl -X POST
+   localhost/api/transfer/<mã>/cancel`). CN3 nhận cho xong.
+
+**Thấy:**
+- Phiếu 1: sau hạn, CN1 tự huỷ (kiểm mỗi 5 giây; đo: giây 33,2), dòng "Quá hạn, CN1 tự huỷ (chưa xuất)", dải vàng D-26;
+  tồn CN1 mã 5 không đổi (không có giữ chỗ để trả); dải trên POS CN1 mất phiếu. Bấm Xuất muộn (gọi API) thì 409
+  `transfer_not_shippable`.
+- Phiếu 2: "Đã gửi yêu cầu huỷ …", vài trăm mili giây sau "Đã huỷ (chưa xuất)"; tồn CN1 không đổi.
+- Phiếu 3: 409 `transfer_not_cancellable`, status SHIPPED: "đã xuất (bước then chốt): không huỷ được, muốn trả thì tạo
+  phiếu ngược".
+
+**Nói:** Bước bù của Saga chỉ có ý nghĩa trước bước then chốt. Xuất, huỷ, quá hạn đều là MỘT câu `UPDATE ... WHERE status
+= 'REQUESTED'` trên CSDL CN1, Postgres khoá dòng, nên đua nhau thì đúng một bên thắng (chứng minh bằng
+`test_race_between_ship_and_cancel_has_exactly_one_winner`). Hạn do CN1 đếm bằng đồng hồ của chính nó, tính từ lúc nó
+nhận phiếu: đo thời gian chờ, không so đồng hồ hai máy (PT-05). Giới hạn: lệnh huỷ của trụ sở đi qua topic nên khi bấm
+huỷ đúng lúc quầy bấm Xuất thì Xuất gần như luôn thắng (đo 5/5, `docs/spec.md` mục 6).
+
+Đo ngày 01/12/2026 (3 node một máy): (1) hạn 30 giây, CN1 tự huỷ ở giây 33,2, 3 bản sao thấy thêm 0,6 giây sau, tồn CN1
+mã 5 giữ 105; (2) huỷ qua cổng A, CN1 CANCELLED `cancelled` ngay lần hỏi đầu; (3) huỷ sau khi xuất: 409 SHIPPED; (4) gửi
+huỷ và bấm Xuất song song 5 phiếu: 5/5 SHIPPED, 3 dấu vân tay khớp, tổng mã 5 không đổi.
+
+### K20. CN đích mất mạng lúc hàng đang đi đường (vòng 10, PT-16)
+
+Mở sẵn: POS CN2 **mở thẳng** `localhost:8011` (như K17: cổng host không đi qua `minigo-wan`); POS CN1; dashboard cổng A.
+Tạo phiếu CN1 → CN2, mã 3, 20 chai; chờ CN2 thấy "chờ CN1 xuất".
+
+**Làm:**
+1. `make cut N=b`. POS CN1 bấm **Xuất**. POS CN2 bán vài món.
+2. Chờ ~70 giây, xem dashboard.
+3. `make heal N=b`. POS CN2 bấm **Nhận** khi nút hiện; bấm lần nữa.
+
+**Thấy:**
+- Lúc cắt: CN2 vẫn bán (PT-01); POS CN2 vẫn ghi "CN1 sẽ chuyển 20 …: chờ CN1 xuất", không có nút Nhận (CN2 chưa đọc được
+  tin đã xuất). Dashboard (bản sao A, C): mã 3 "Đang đi đường" 20, tổng không đổi; sau 60 giây D-25 "Phiếu …: CN1 đã xuất
+  1 phút, CN2 chưa nhận" gộp dưới "CN2 mất liên lạc".
+- Sau `heal`: CN2 đọc tiếp topic từ tiến độ trong CSDL, thấy "Sắp đến" sau ~2 giây; vài giây đầu bấm Nhận có thể được
+  "Chi nhánh đang phục hồi" (RECOVERING sau heal, lỗi mở `docs/plan.md` mục 6.3); rồi nhận được, bấm lại "(đã ghi từ
+  trước)". Đang đi đường về "–", tổng không đổi, 3 dấu vân tay khớp, phiếu RECEIVED ở cả 3 bản sao.
+
+**Nói:** 2PC sẽ treo phiếu (và khoá tồn CN1) suốt lúc CN2 mất mạng. Saga không chờ ai: CN1 làm xong bước của mình, hàng
+"đang đi đường" được tính đủ trong tồn toàn chuỗi; CN2 làm bước của nó khi có mạng lại. Không mất (topic giữ vô hạn, tiến
+độ đọc nằm trong CSDL CN2), không nhân đôi (trạng thái chỉ đi tới, `request_id` `<phiếu>:IN`).
+
+Đo ngày 01/12/2026 (3 node một máy): `cut` 5,4 giây; CN1 xuất 20 chai; CN2 bán được; CN2 thấy phiếu REQUESTED, Nhận trả
+409; 70 giây lấy mẫu bản sao A, C: (tổng, đang đi đường) luôn (426, 20); bản sao A `age_s` 73 (D-25); `heal` 2,2 giây; CN2
+thấy SHIPPED sau 1,6 giây; Nhận: 503, 503, 503, 503 (RECOVERING) rồi 200 ở giây 3,6; Nhận lại `replayed`; dấu vân tay
+khớp sau 1,8 giây; tổng 426, đang đi đường 0; sổ cái CN2 một `TRANSFER_IN`.
+
+### Một ngày ở MiniGo (kịch bản tổng hợp, vòng 9, 10)
 
 Ghép các kịch bản thành một ngày làm việc của chuỗi, để kể khi bảo vệ. Phần trưa để cho vòng 10 (điều chuyển hàng).
 
@@ -972,7 +1065,14 @@ khuyến mãi cho mì gói, ngừng bán một mã hết mùa. Ba quầy thấy 
 POS); mã ngừng bán xám đi, nút Thêm bị khoá ở chế độ Bán (vẫn nhập được). Nói: một nguồn ghi (topic), phiên bản là offset,
 mọi node áp lũy đẳng (PT-15).
 
-**Trưa: điều chuyển hàng giữa chi nhánh.** Vòng 10 (chưa làm).
+**Trưa: điều chuyển hàng giữa chi nhánh (K18, K19; biến thể K20).** Giờ cao điểm trưa, CN2 Hà Đông bán hết mì gói: thẻ
+"Cần đặt thêm hàng" ở Tổng quan tô đỏ CN2 · Mì gói và có nút **Chuyển 62 từ CN1** (CN1 Cầu Giấy đang thừa). Quản lý bấm,
+kiểm lại số lượng, **Tạo phiếu**; quầy CN1 thấy ngay dải "Cần xuất …", bấm **Xuất**; xe chạy, dashboard ghi 62 gói "đang
+đi đường" và tồn toàn chuỗi không hụt đi gói nào; tới nơi, quầy CN2 bấm **Nhận**. Cùng lúc trụ sở tạo một phiếu khác cho
+CN3 rồi đổi ý: bấm Huỷ khi CN1 chưa xuất thì phiếu huỷ sạch (không có hàng nào bị giữ); phiếu CN1 quên xuất quá hạn thì
+tự huỷ (D-26); phiếu đã xuất thì không huỷ được, muốn trả hàng thì tạo phiếu ngược. Nói: giao dịch trải trên hai CSDL,
+không dùng 2PC (một bên mất mạng là chặn) mà dùng Saga biên đạo, mỗi bước một chủ, xuất là bước then chốt (PT-16). Nếu
+chiều nay Hà Đông mất mạng đúng lúc xe đang chạy (K20): phiếu chờ, tổng vẫn đúng, có mạng lại thì nhận được đúng một lần.
 
 **Chiều: sự cố mạng ở Hà Đông (K3, K4; biến thể K17).** `make cut N=b`: quầy CN2 vẫn bán, tồn và doanh thu của các lượt đó
 nằm chờ trong outbox; nếu trụ sở đổi giá lúc này thì CN2 bán giá cũ (K17). `make heal N=b`: outbox gửi bù, danh mục tự cập

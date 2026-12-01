@@ -8,6 +8,7 @@ Các kênh giao tiếp:
 | Heartbeat HTTP | `branch_api` → `/api/heartbeat` của MỌI bản sao, mỗi 5 giây | Đồng bộ, không qua broker |
 | Sự kiện Redpanda | `relay` → topic `inventory.movement` → mỗi `sink` | Bất đồng bộ, bền, at-least-once |
 | Danh mục Redpanda | `replica_api` (nhận `PUT /api/catalog/{product_id}` từ dashboard) → topic compacted `catalog` → luồng `catalog_loop` trong MỌI `branch_api` và `replica_api` (vòng 9, PT-15) | Bất đồng bộ, bền; áp lũy đẳng theo phiên bản = offset + 1 |
+| Điều chuyển Redpanda | `replica_api` (nhận tạo, huỷ phiếu từ dashboard) và `relay` mỗi chi nhánh (bước xuất, huỷ, nhận của chính nó) → topic `transfer` → `catalog_loop` trong MỌI `branch_api`, `replica_api` (vòng 10, PT-16) | Bất đồng bộ, bền, at-least-once; áp chỉ đi tới, lũy đẳng |
 | Gossip HTTP | `replica_api` → `/api/digest`, `/api/snapshot` của các bản sao khác, mỗi 10 giây | Đồng bộ, chỉ kéo; timeout 2 giây |
 | Đối soát HTTP | `replica_api` → `/api/snapshot` của chi nhánh còn sống, chỉ khi mất broker quá 15 giây | Đồng bộ, chỉ đọc (PT-07); timeout 2 giây |
 | Góc nhìn HTTP | `replica_api` → `/api/views` của các bản sao khác, mỗi 5 giây (vòng 5, PT-13) | Đồng bộ, chỉ kéo; timeout 2 giây |
@@ -30,11 +31,18 @@ Tài liệu tự sinh: `http://localhost:8001/docs` (chi nhánh), `http://localh
 | POST | `/api/sale` | Bán. Body: `{product_id, qty, version?, request_id?}` |
 | POST | `/api/receipt` | Nhập, cùng body |
 | POST | `/api/sale/random?count=20` | Bán nhanh `count` đơn ngẫu nhiên (dùng khi demo) |
+| GET | `/api/transfer` | Phiếu điều chuyển liên quan chi nhánh này (vòng 10), 50 phiếu mới nhất theo `seen_at`: `[{transfer_id, from_branch, to_branch, product_id, name, qty, status, reason, expire_s, seen_at, movement_id, published_at}]`. Chỉ đọc |
+| POST | `/api/transfer/{transfer_id}/ship` | CN nguồn xuất hàng (vòng 10, PT-16). Không có body. Trả `{transfer_id, status: "SHIPPED", movement_id, product_id, qty_on_hand}`; gửi lại trả kết quả cũ kèm `replayed: true` |
+| POST | `/api/transfer/{transfer_id}/receive` | CN đích nhận hàng. Trả `{transfer_id, status: "RECEIVED", movement_id, product_id, qty_on_hand}`; gửi lại kèm `replayed: true` |
 
 `/api/sale`, `/api/receipt` trả `{movement_id, product_id, qty_on_hand, version, elapsed_ms}`; gửi lại cùng
 `request_id` thì trả kết quả cũ kèm `replayed: true`. Vòng 9: `/api/sale` thêm `unit_price` (giá lúc bán, đọc từ
 `product` của chính chi nhánh trong cùng transaction) và `amount` (= `qty × unit_price`); gửi lại trả đúng giá lần đầu.
 `/api/receipt` không có giá.
+
+Snapshot (`/api/snapshot`) và mọi sự kiện mang thêm `transfer_out_total`, `transfer_in_total` của từng mã (vòng 10).
+Xuất, nhận cũng qua `require_online`: đang RECOVERING thì 503 `branch_recovering`. Xuất, nhận ghi CSDL của chính chi nhánh
+trong MỘT transaction, không gọi mạng (PT-01); bước đó lên topic `transfer` qua relay.
 
 `/api/status` có `catalog` (vòng 9, PT-15): `{version, last_ok_at, failing_since, last_error}`. `version` =
 `max(product.version)` (0 = danh mục nền); `last_ok_at` = lần cuối consumer danh mục hỏi được broker; `failing_since`
@@ -67,7 +75,11 @@ lỗi của lần đó (NULL = chạy được); `rejected_items` = 20 dòng `ha
 | 409 `version_conflict` | Gửi `version` mà tồn đã bị sửa; kèm `current_version` |
 | 422 `insufficient_stock` | Bán quá tồn; kèm `qty_on_hand` |
 | 409 `product_discontinued` | `/api/sale` mặt hàng đã ngừng bán (`active = false` trong danh mục của chi nhánh, vòng 9). Không ghi gì. Nhập hàng vẫn được |
-| 503 `branch_recovering` | `/api/sale`, `/api/receipt`, `/api/sale/random` khi chi nhánh đang RECOVERING (vòng 6), hoặc `recovery_loop` chưa chạy trong 10 giây gần nhất (`stale: true`); kèm `stale`. Không ghi gì; lời gọi đọc vẫn được |
+| 503 `branch_recovering` | `/api/sale`, `/api/receipt`, `/api/sale/random`, `/api/transfer/{id}/ship`, `/api/transfer/{id}/receive` (vòng 10) khi chi nhánh đang RECOVERING (vòng 6), hoặc `recovery_loop` chưa chạy trong 10 giây gần nhất (`stale: true`); kèm `stale`. Không ghi gì; lời gọi đọc vẫn được |
+| 404 `transfer_not_found` | `/api/transfer/{id}/ship`, `/receive`: chi nhánh chưa nhận phiếu này từ topic (vòng 10) |
+| 409 `transfer_not_shippable` | `/ship`: chi nhánh này không phải CN nguồn, hoặc phiếu đã CANCELLED; kèm `status`. Không ghi gì |
+| 409 `transfer_not_receivable` | `/receive`: không phải CN đích, hoặc chi nhánh chưa biết phiếu đã xuất (còn REQUESTED: hàng tới trước tin, chờ có mạng), hoặc phiếu đã CANCELLED; kèm `status`. Không ghi gì |
+| 422 `insufficient_stock` (xuất) | `/ship`: tồn không đủ để xuất; kèm `qty_on_hand`. Phiếu vẫn REQUESTED |
 
 ## 2. Bản sao trung tâm (`ROLE=replica`, cổng 8000)
 
@@ -81,9 +93,12 @@ Mọi phản hồi có header `X-Served-By: replica-<X>`.
 | POST | `/api/handoff` | Ghi hộ một lượt bán cho chi nhánh đang OFFLINE (vòng 6, PT-14). Body: `{branch_id, product_id, qty, request_id}` (`qty` 1–1000, `request_id` bắt buộc). Trả `{node, handoff_id, branch_id, product_id, qty, unit_price, status, qty_on_hand}` (`qty_on_hand` = tồn tạm tính sau lượt này; `unit_price` = giá trong danh mục của bản sao này lúc nhận, vòng 9); gửi lại cùng `request_id` trả lượt cũ kèm `replayed: true` |
 | GET | `/api/handoff?branch_id=2` | Ghi hộ của một chi nhánh ở bản sao này: `{node, branch_id, accepting, counts: {pending, applied, rejected}, pending: [{handoff_id, request_id, product_id, qty, unit_price}], stock: [{product_id, name, unit, reorder_point, price, active, qty_on_hand, version}]}`. `accepting` = kết luận đa số của bản sao này là OFFLINE (còn nhận ghi hộ); `pending` xếp theo `handoff_id`; `stock` cùng dạng `/api/inventory` của chi nhánh, `qty_on_hand` = tồn tạm tính, `version` = null. Chi nhánh kéo khi phục hồi, POS đọc khi ghi hộ. Chỉ đọc |
 | POST | `/api/handoff/ack` | Chi nhánh báo kết quả áp, sau khi đã commit. Body: `{branch_id, results: [{handoff_id, status, movement_id, reason}]}`, `status` ∈ `APPLIED`, `REJECTED`. Chỉ đổi lượt còn PENDING của đúng chi nhánh đó; trả `{node, updated}` |
-| GET | `/api/overview` | Mọi thứ dashboard cần trong một lần gọi: `served_by`, `nodes`, `inventory`, `events`, `digest`; vòng 9 thêm `catalog` (như `/api/catalog`), `catalog_version` (`max(product.version)` của bản sao này), `revenue` (`{"2": {amount, sales}}`: doanh thu trong ngày theo chi nhánh từ `event_log` của bản sao này, `docs/db.md` mục 3) |
+| GET | `/api/overview` | Mọi thứ dashboard cần trong một lần gọi: `served_by`, `nodes`, `inventory`, `events`, `digest`; vòng 9 thêm `catalog` (như `/api/catalog`), `catalog_version` (`max(product.version)` của bản sao này), `revenue` (`{"2": {amount, sales}}`: doanh thu trong ngày theo chi nhánh từ `event_log` của bản sao này, `docs/db.md` mục 3); vòng 10 thêm `transfers` (như `/api/transfer`) |
 | PUT | `/api/catalog/{product_id}` | Trụ sở thêm hoặc sửa một mặt hàng (vòng 9, PT-15). Body `CatalogChange`: `{name, unit, price, reorder_point, active}`, trạng thái ĐẦY ĐỦ (`price` số nguyên 0–100.000.000 đồng, không nhận số lẻ; `reorder_point` ≥ 0; `active` mặc định `true`). Bản sao đưa bản ghi lên topic `catalog` (`acks=all`, ngoài mọi transaction), **không** ghi CSDL của mình (consumer của nó áp như mọi node). Trả `{node, product_id, version}`, `version` = offset + 1. Lũy đẳng: nginx thử lại thì chỉ thêm một bản ghi cùng nội dung |
 | GET | `/api/catalog` | Danh mục của bản sao này: `[{product_id, name, unit, reorder_point, price, active, version}]`. Chỉ đọc |
+| PUT | `/api/transfer/{transfer_id}` | Trụ sở tạo phiếu điều chuyển (vòng 10, PT-16). `transfer_id` do dashboard sinh (chữ, số, `-`, `_`, 1–64 ký tự). Body `TransferRequest`: `{from_branch, to_branch, product_id, qty, expire_s}` (`from_branch ≠ to_branch`, `qty` 1–1000, `expire_s` 10–86400, mặc định 600; số nguyên). Bản sao đưa bản ghi `REQUESTED` lên topic `transfer` (`acks=all`, ngoài mọi transaction), **không** ghi CSDL. Trả `{node, transfer_id, offset}`. Lũy đẳng: nginx thử lại thì thêm một bản ghi cùng `transfer_id`, mọi node chỉ giữ bản đầu |
+| POST | `/api/transfer/{transfer_id}/cancel` | Trụ sở yêu cầu huỷ phiếu chưa xuất. Bản sao kiểm phiếu trong `transfer_snapshot` của nó rồi đưa bản ghi `CANCEL_REQUESTED` lên topic; CN nguồn quyết (đã xuất thì bỏ qua lệnh). Trả `{node, transfer_id, offset}` |
+| GET | `/api/transfer` | Phiếu điều chuyển bản sao này đã ghép từ topic: `[{transfer_id, from_branch, to_branch, product_id, name, qty, status, reason, cancel_requested, expire_s, requested_at, shipped_at, finished_at, age_s}]`, 100 phiếu mới nhất; `age_s` = giây từ bước gần nhất bản sao này thấy (đồng hồ bản sao). Chỉ đọc |
 | GET | `/api/digest` | Dấu vân tay, tổng tồn, `last_movement_by_branch`, bộ đếm và trạng thái broker của sink, `sync_peers` |
 | GET | `/api/snapshot` | Mọi ô của bảng tổng hợp, để bản sao khác gossip: `{node, cells: [{branch_id, product_id, qty_on_hand, last_movement, node_time}]}` |
 | GET | `/api/views` | Góc nhìn của bản sao này về từng chi nhánh, để bản sao khác kết luận theo đa số (vòng 5, PT-13): `{node, branches: [{branch_id, state, seconds_since_seen}]}`, `state` ∈ `ONLINE`, `SUSPECT`, `OFFLINE` (ngưỡng ở `docs/spec.md` mục 4). Chỉ đọc |
@@ -118,6 +133,15 @@ Mã lỗi `/api/handoff` (vòng 6):
 | 404 `product_not_found` | Bản sao không có ô (chi nhánh, mã hàng) trong snapshot |
 | 409 `branch_not_offline` | Kết luận đa số của bản sao này về chi nhánh không phải OFFLINE (PT-13): không ghi hộ |
 | 422 `insufficient_stock` | Tồn tạm tính không đủ; kèm `qty_on_hand` (tồn tạm tính) |
+
+Mã lỗi điều chuyển ở bản sao (vòng 10): `PUT /api/transfer/{id}`: 422 (body sai model: hai chi nhánh trùng nhau, số lẻ,
+ngoài khoảng; `transfer_id` sai dạng), 404 `product_not_found` (mã hàng không có trong danh mục của bản sao này), 503
+`transfer_unavailable` (broker không xác nhận trong 8 giây); `POST /api/transfer/{id}/cancel`: 404 `transfer_not_found`
+(bản sao này chưa thấy phiếu), 409 `transfer_not_cancellable` kèm `status` (phiếu không còn REQUESTED: đã xuất thì không
+huỷ được, K19), 503 `transfer_unavailable`.
+
+`/api/inventory` (và `inventory` trong overview), vòng 10: mỗi mã thêm `in_transit` (hàng đang đi đường của mã đó:
+Σ`transfer_out_total` − Σ`transfer_in_total` các ô); `total` = Σ tồn tại chi nhánh + `in_transit` (tồn toàn chuỗi, PT-16).
 
 Mã lỗi `PUT /api/catalog/{product_id}` (vòng 9): 422 (body sai model, kể cả giá lẻ, giá âm, tên rỗng); 503
 `catalog_unavailable` (broker không xác nhận trong 8 giây, ví dụ mất đa số broker: sửa danh mục cần đa số broker,
@@ -163,7 +187,10 @@ mốc (chi nhánh, broker, bản sao) theo ba đồng hồ khác nhau: chỉ đ�
  "qty_delta": -1, "qty_after": 148, "node_time": "2026-11-19T08:25:39.033693+00:00", "unit_price": 6000}
 ```
 
-  `unit_price` (vòng 9, PT-15): giá lúc bán, số nguyên (đồng), chỉ SALE có; INIT, RECEIPT là `null`.
+  `unit_price` (vòng 9, PT-15): giá lúc bán, số nguyên (đồng), chỉ SALE có; INIT, RECEIPT, TRANSFER_OUT, TRANSFER_IN là
+  `null`. Vòng 10: `move_type` thêm `TRANSFER_OUT` (`qty_delta` âm), `TRANSFER_IN` (dương); mọi sự kiện thêm
+  `transfer_out_total`, `transfer_in_total` (số nguyên ≥ 0, bộ đếm điều chuyển của dòng tồn ngay sau biến động; thiếu thì
+  coi là 0), ví dụ `..., "unit_price": null, "transfer_out_total": 12, "transfer_in_total": 0}`.
 
 - **Topic `catalog`** (vòng 9, PT-15): **1 phân hoạch** (mọi thay đổi xếp một hàng nên phiên bản danh mục của một node là
   một số), RF như trên, `cleanup.policy=compact` (giữ bản ghi mới nhất của từng mã), `write.caching=false`. Chỉ
@@ -180,6 +207,23 @@ mốc (chi nhánh, broker, bản sao) theo ba đồng hồ khác nhau: chỉ đ�
   **không commit offset**: `assign` phân hoạch 0 từ offset `max(product.version)` lấy trong CSDL, áp bằng
   `apply_catalog` (`docs/db.md` mục 1); offset ngoài khoảng thì đọc lại từ đầu. Mỗi 5 giây hỏi watermark để biết còn đọc
   được broker (`catalog` trong `/api/status`, digest).
+
+- **Topic `transfer`** (vòng 10, PT-16): **1 phân hoạch** (mọi bước của mọi phiếu xếp một hàng: lệnh huỷ luôn sau bản ghi
+  tạo phiếu), RF như trên, `write.caching=false`, `retention.ms=-1` (giữ vô hạn: chi nhánh mất mạng lâu vẫn đọc được bước
+  nó lỡ; topic nhỏ), **không compact** (bản ghi là một bước, không phải trạng thái đầy đủ: compact có thể bỏ `SHIPPED` chỉ
+  giữ `CANCEL_REQUESTED` đến sau). Chỉ `topic-init` tạo. Khoá `"<transfer_id>"`; giá trị (model `TransferRecord`):
+
+```json
+{"transfer_id": "a1b2c3d4", "step": "SHIPPED", "from_branch": 1, "to_branch": 2, "product_id": 2, "qty": 30,
+ "expire_s": 600, "reason": null}
+```
+
+  `step` ∈ `REQUESTED`, `CANCEL_REQUESTED` (bản sao gửi, theo lệnh dashboard), `SHIPPED`, `CANCELLED` (CN nguồn gửi qua
+  relay; `reason` `cancelled` hoặc `expired`), `RECEIVED` (CN đích gửi qua relay). Producer bản sao như topic `catalog`;
+  relay chi nhánh dùng producer sẵn có (`acks=all`, idempotent). Consumer: `catalog_loop` (cùng consumer với `catalog`,
+  `assign` thêm phân hoạch `transfer/0` từ `topic_progress.next_offset` trong CSDL, không commit offset của group); mỗi bản
+  ghi gọi `services.<role>.apply_transfer(record, offset)`; bản ghi hỏng thì bỏ qua, đọc tiếp. `catalog` trong
+  `/api/status`, digest phản ánh consumer chung này (đọc được cả hai topic hay không).
 
 - Producer: `acks=all`, `enable.idempotence=true` (gửi lại không trùng, không đảo thứ tự trong phân hoạch),
   `message.timeout.ms=8000`. Write caching tắt nên `acks=all` nghĩa là đa số broker đã ghi đĩa (fsync).

@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 
 from common.config import NODE_NAME
 from common.db import pool
-from common.models import CatalogChange, HandoffAck, HandoffSale, Heartbeat
+from common.models import TRANSFER_ID, CatalogChange, HandoffAck, HandoffSale, Heartbeat, TransferRequest
 from services import replica
 from workers import catalog
 
@@ -54,6 +54,8 @@ def overview():
             "catalog": replica.query_catalog(conn),
             "catalog_version": version,
             "revenue": replica.query_revenue(conn),
+            # Vòng 10: phiếu điều chuyển ghép từ topic transfer, cho bảng theo dõi và D-25, D-26
+            "transfers": replica.query_transfers(conn),
         }
 
 
@@ -73,6 +75,24 @@ def put_catalog(req: CatalogChange, product_id: int = PathParam(gt=0)):
 def get_catalog():
     with pool.connection() as conn:
         return replica.query_catalog(conn)
+
+
+@router.put("/api/transfer/{transfer_id}")
+def put_transfer(req: TransferRequest, transfer_id: str = PathParam(pattern=TRANSFER_ID)):
+    """Trụ sở tạo phiếu điều chuyển (vòng 10, PT-16): đưa bản ghi REQUESTED lên topic transfer. Không ghi CSDL."""
+    return replica.publish_transfer(transfer_id, req, catalog.send_transfer)
+
+
+@router.post("/api/transfer/{transfer_id}/cancel")
+def cancel_transfer(transfer_id: str):
+    """Trụ sở yêu cầu huỷ phiếu chưa xuất; CN nguồn quyết (PT-16)."""
+    return replica.request_cancel(transfer_id, catalog.send_transfer)
+
+
+@router.get("/api/transfer")
+def get_transfers():
+    with pool.connection() as conn:
+        return replica.query_transfers(conn)
 
 
 @router.get("/api/snapshot")

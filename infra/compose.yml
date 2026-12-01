@@ -274,6 +274,12 @@ services:
               echo "$$out" | grep -qE 'catalog +(OK|TOPIC_ALREADY_EXISTS)'; do
           echo "Chờ cụm broker: $$out"; sleep 3
         done
+        # Vòng 10 (PT-16): điều chuyển, MỘT phân hoạch (mọi bước xếp một hàng), giữ vô hạn (chi nhánh mất mạng lâu vẫn
+        # đọc được bước nó lỡ), KHÔNG compact (bản ghi là một bước, không phải trạng thái đầy đủ)
+        until out=$$(rpk topic create transfer -p 1 -r $$rf -c retention.ms=-1 -c write.caching=false -X brokers=$$KAFKA_BROKERS 2>&1);
+              echo "$$out" | grep -qE 'transfer +(OK|TOPIC_ALREADY_EXISTS)'; do
+          echo "Chờ cụm broker: $$out"; sleep 3
+        done
         echo "$$out (RF=$$rf)"
 
   # Giao diện xem topic và từng sự kiện: http://localhost:8080

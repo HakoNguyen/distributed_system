@@ -230,6 +230,12 @@ secrets() {
     bad "$c: topic catalog phải có -c cleanup.policy=compact (vòng 9)"
   grep -v '^ *#' "$c" | grep 'rpk topic create catalog ' | grep -q 'write.caching=false' ||
     bad "$c: topic catalog phải có -c write.caching=false (vòng 9)"
+  # Vòng 10 (PT-16): topic transfer: MỘT phân hoạch (mọi bước xếp một hàng), giữ vô hạn, KHÔNG compact (bản ghi là một bước)
+  tr=$(grep -v '^ *#' "$c" | grep 'rpk topic create transfer ' || true)
+  echo "$tr" | grep -q 'rpk topic create transfer -p 1 ' || bad "$c: topic-init phải tạo topic transfer với -p 1 (vòng 10)"
+  echo "$tr" | grep -q 'retention.ms=-1' || bad "$c: topic transfer phải có -c retention.ms=-1 (vòng 10)"
+  echo "$tr" | grep -q 'write.caching=false' || bad "$c: topic transfer phải có -c write.caching=false (vòng 10)"
+  if echo "$tr" | grep -q 'compact'; then bad "$c: topic transfer KHÔNG được compact (vòng 10)"; fi
   for t in promote rejoin sync-mode backup db-status chaos-check; do
     grep -q "^\.PHONY:.* $t\( \|\$\)" Makefile || bad "Makefile: thiếu lệnh $t"
   done

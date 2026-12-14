@@ -11,3 +11,5 @@ backups/
 .k10-*.log
 # Vòng 8: kết quả make chaos-check (bảng và log thô)
 chaos-results/
+docs/
+demo-video/

@@ -90,14 +90,14 @@ check() {
     grep -q "^BROKER_HOST=redpanda-$n\$" "$env" || bad "$env: BROKER_HOST phải là redpanda-$n"
 
     # 3c. Cổng vào (vòng 5): nginx ở MỌI node, nối minigo-wan, đủ địa chỉ host:port của 3 node;
-    #     GATEWAYS có cổng vào của chính node này (trình duyệt cùng máy: http://localhost[:NGINX_PORT])
+    #     GATEWAYS có cổng vào của chính node này (trình duyệt cùng máy: http://may-<n>.localhost[:NGINX_PORT])
     echo "$cfg" | grep -q '^nginx  *wan:' || bad "node $n: nginx chưa chạy hoặc chưa nối vào minigo-wan (vòng 5: nginx ở mọi node)"
     for x in a b c; do
       X=$(echo "$x" | tr a-z A-Z)
       echo "$cfg" | grep -iq "^nginx  *REPLICA_$X: replica-$x:8000\$" || bad "node $n: nginx REPLICA_$X phải là replica-$x:8000"
       echo "$cfg" | grep -iq "^nginx  *BRANCH_$X: branch-$x:8000\$" || bad "node $n: nginx BRANCH_$X phải là branch-$x:8000"
     done
-    own_gate "$env" localhost
+    own_gate "$env" "may-$n.localhost"
 
     # 3d. IP cố định trên minigo-wan (vòng 5): mọi service nối wan có ipv4_address trong vùng tĩnh 10.210.0.2–127.
     #     Vùng động là 10.210.0.128/25 (net.sh up), nên không container nào lấy mất IP mà heal nối lại.

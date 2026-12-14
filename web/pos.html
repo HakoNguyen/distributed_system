@@ -44,22 +44,42 @@
   #link .al small { font-weight: 400; opacity: .85; white-space: nowrap; }
   #link .ack { margin-left: .3rem; font: inherit; font-size: .8rem; padding: .05rem .5rem; border: 1px solid currentColor; border-radius: 6px; background: var(--card); color: inherit; cursor: pointer; }
 
-  /* ---------- Bố cục: danh mục | phiếu ---------- */
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 1.2rem; padding: 1.2rem 1.5rem 2rem; align-items: start; }
+  [hidden] { display: none !important; }
+  /* ---------- Bố cục chính: danh mục full-width + phiếu dạng card nổi ---------- */
+  .layout { width: 100%; padding: 1.1rem clamp(.8rem, 2vw, 1.6rem) 2rem; }
   .panel { background: var(--card); border-radius: 12px; border: 1px solid var(--rule); }
 
-  .toolbar { display: flex; gap: .8rem; padding: .9rem 1rem; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
+  .toolbar { display: flex; gap: .8rem; padding: .9rem 1rem; border-bottom: 1px solid var(--rule); flex-wrap: wrap; align-items: center; }
   .seg { display: inline-flex; background: var(--paper); border-radius: 9px; padding: 3px; }
   .seg button { border: 0; background: transparent; padding: .45rem 1rem; border-radius: 7px; font-weight: 600; color: var(--muted); }
   .seg button[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
   .seg button:disabled { cursor: not-allowed; opacity: .6; }
   #search { flex: 1; min-width: 220px; font: inherit; padding: .5rem .8rem; border: 1px solid var(--rule); border-radius: 9px; background: #fff; }
+  #open-ticket {
+    border: 1px solid var(--c); background: #fff; color: var(--c); border-radius: 9px;
+    padding: .5rem .95rem; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; gap: .45rem;
+  }
+  #open-ticket.has-items { background: var(--c); color: #fff; }
+  #open-ticket:hover { opacity: .92; }
+  #page-toast { display: none; padding: .6rem 1rem; border-bottom: 1px solid var(--rule); font-size: .92rem; font-weight: 500; background: var(--ok-bg); color: var(--ok); }
+  #page-toast.err { background: var(--alert-bg); color: var(--alert); }
 
-  .products { max-height: calc(100vh - 13rem); overflow-y: auto; }
+  .products { overflow-x: auto; }
+  .pager {
+    display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap;
+    padding: .6rem 1rem; border-top: 1px solid var(--rule); font-size: .85rem; color: var(--muted);
+  }
+  .pager-nav { display: inline-flex; align-items: center; gap: .45rem; }
+  .pager button {
+    font: inherit; font-weight: 700; min-width: 2rem; height: 2rem; padding: 0 .5rem;
+    border: 1px solid var(--rule); border-radius: 7px; background: var(--card); color: var(--ink);
+  }
+  .pager button:hover:not(:disabled) { border-color: var(--c); color: var(--c); }
+  .pager button:disabled { opacity: .4; cursor: not-allowed; }
   table { width: 100%; border-collapse: collapse; }
-  th { position: sticky; top: 0; background: #FAFBFC; text-align: left; font-size: .78rem; font-weight: 600; color: var(--muted);
-       text-transform: uppercase; letter-spacing: .04em; padding: .55rem 1rem; border-bottom: 1px solid var(--rule); }
-  td { padding: .55rem 1rem; border-bottom: 1px solid var(--rule); }
+  th { position: sticky; top: 0; background: #FAFBFC; text-align: left; font-size: .76rem; font-weight: 600; color: var(--muted);
+       text-transform: uppercase; letter-spacing: .04em; padding: .5rem clamp(.5rem, 1vw, 1rem); border-bottom: 1px solid var(--rule); white-space: normal; line-height: 1.25; }
+  td { padding: .5rem clamp(.5rem, 1vw, 1rem); border-bottom: 1px solid var(--rule); }
   tr:last-child td { border-bottom: 0; }
   th.num, td.num { text-align: right; }
   td.code { color: var(--muted); width: 3.5rem; }
@@ -79,10 +99,22 @@
   .add:hover { border-color: var(--c); }
   .none { padding: 1.5rem 1rem; color: var(--muted); text-align: center; }
 
-  /* ---------- Phiếu ---------- */
-  .ticket { position: sticky; top: 1rem; display: flex; flex-direction: column; }
-  .ticket h2 { margin: 0; padding: .9rem 1rem; font-size: 1.05rem; border-bottom: 1px solid var(--rule); }
-  #lines { list-style: none; margin: 0; padding: 0; max-height: calc(100vh - 22rem); overflow-y: auto; }
+  /* ---------- Phiếu dạng card nổi (modal) ---------- */
+  .modal {
+    position: fixed; inset: 0; z-index: 50; padding: 1rem;
+    background: rgba(24, 33, 42, .45); backdrop-filter: blur(2px);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .ticket {
+    width: 100%; max-width: 520px; max-height: calc(100vh - 2rem);
+    display: flex; flex-direction: column;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, .22);
+  }
+  .ticket-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .85rem 1rem; border-bottom: 1px solid var(--rule); }
+  .ticket-head h2 { margin: 0; font-size: 1.1rem; }
+  #close-ticket { border: 0; background: transparent; color: var(--muted); font-size: 1.4rem; line-height: 1; width: 2rem; height: 2rem; border-radius: 8px; }
+  #close-ticket:hover { background: var(--paper); color: var(--ink); }
+  #lines { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
   #lines li { padding: .65rem 1rem; border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 1fr auto auto; gap: .3rem .6rem; align-items: center; }
   #lines .name { font-weight: 600; line-height: 1.3; }
   #lines .name small { display: block; font-weight: 400; color: var(--muted); font-size: .8rem; }
@@ -96,13 +128,14 @@
   #lines .msg.err { color: var(--alert); }
   #lines .msg.warn { color: var(--pending); }
   .empty-ticket { padding: 2rem 1rem; text-align: center; color: var(--muted); }
-  .ticket-foot { padding: .9rem 1rem; display: grid; gap: .6rem; }
+  .ticket-foot { padding: .9rem 1rem; display: grid; gap: .6rem; border-top: 1px solid var(--rule); }
   #summary { color: var(--muted); }
   #summary b { color: var(--ink); }
-  .actions { display: grid; grid-template-columns: 1fr auto; gap: .5rem; }
-  #submit { border: 0; border-radius: 9px; padding: .75rem; font-weight: 700; font-size: 1rem; background: var(--c); color: #fff; }
+  .actions { display: grid; grid-template-columns: 1fr auto auto; gap: .5rem; }
+  #submit { border: 0; border-radius: 9px; padding: .72rem 1rem; font-weight: 700; font-size: 1rem; background: var(--c); color: #fff; }
   #submit:disabled { opacity: .45; cursor: not-allowed; }
-  #clear { border: 1px solid var(--rule); background: #fff; border-radius: 9px; padding: .75rem 1rem; font-weight: 600; color: var(--muted); }
+  #add-more, #clear { border: 1px solid var(--rule); background: #fff; border-radius: 9px; padding: .72rem .9rem; font-weight: 600; color: var(--muted); }
+  #add-more:hover { border-color: var(--c); color: var(--c); }
   #toast { min-height: 1.2rem; font-size: .9rem; color: var(--ok); }
   #toast.err { color: var(--alert); }
   .demo { border-top: 1px dashed var(--rule); padding: .7rem 1rem; font-size: .85rem; color: var(--muted); }
@@ -121,10 +154,9 @@
   #transfers button:disabled { opacity: .45; cursor: not-allowed; }
 
   @media (max-width: 900px) {
-    .layout { grid-template-columns: minmax(0, 1fr); padding: 1rem; }   /* 1fr trần: bảng hàng kéo cả trang tràn ngang */
-    .ticket { position: static; }
-    .products, #lines { max-height: none; }
+    .layout { padding: 1rem; }
     header, #link { padding-left: 1rem; padding-right: 1rem; }
+    .actions { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -145,31 +177,40 @@
       </div>
       <input id="search" type="search" autocomplete="off" placeholder="Quét hoặc gõ mã / tên hàng, Enter để thêm vào phiếu"
              aria-label="Tìm mặt hàng">
+      <button type="button" id="open-ticket">Phiếu bán (0)</button>
     </div>
+    <div id="page-toast" aria-live="polite"></div>
     <div class="products">
       <table>
         <thead><tr><th>Mã</th><th>Mặt hàng</th><th class="num">Giá</th><th class="num">Tồn</th><th></th></tr></thead>
         <tbody id="products"></tbody>
       </table>
     </div>
-  </section>
-
-  <aside class="panel ticket" aria-labelledby="ticket-title">
-    <h2 id="ticket-title">Phiếu bán</h2>
-    <ul id="lines"></ul>
-    <div class="ticket-foot">
-      <div id="summary"></div>
-      <div class="actions">
-        <button type="button" id="submit">Thanh toán</button>
-        <button type="button" id="clear">Xoá phiếu</button>
-      </div>
-      <div id="toast" aria-live="polite"></div>
-    </div>
+    <div class="pager" id="pager-products" hidden></div>
     <details class="demo">
       <summary>Công cụ demo</summary>
       <button id="bulk" type="button">Bán 20 đơn ngẫu nhiên</button>
     </details>
     <div id="selftest" role="status"></div>
+  </section>
+</div>
+
+<div class="modal" id="ticket-modal" hidden role="dialog" aria-modal="true" aria-labelledby="ticket-title">
+  <aside class="panel ticket">
+    <div class="ticket-head">
+      <h2 id="ticket-title">Phiếu bán</h2>
+      <button type="button" id="close-ticket" aria-label="Đóng phiếu">×</button>
+    </div>
+    <ul id="lines"></ul>
+    <div class="ticket-foot">
+      <div id="summary"></div>
+      <div class="actions">
+        <button type="button" id="submit">Thanh toán</button>
+        <button type="button" id="add-more">+ Thêm món</button>
+        <button type="button" id="clear">Xoá phiếu</button>
+      </div>
+      <div id="toast" aria-live="polite"></div>
+    </div>
   </aside>
 </div>
 
@@ -190,8 +231,20 @@ const newRequestId = () =>
 // ---------------------------------------------------------------------------
 const posPrefix = (path) => (path.match(/^\/cn\d+\//) || [""])[0];
 const apiUrl = (gate, prefix, path) => (gate ? `${gate}${prefix}${path}` : path);
+function gateKey(g) {
+  try {
+    const u = new URL(g);
+    const h = u.hostname === "localhost" || u.hostname.endsWith(".localhost") || u.hostname === "127.0.0.1" ? "loopback" : u.hostname;
+    return `${u.protocol}//${h}:${u.port || (u.protocol === "https:" ? "443" : "80")}`;
+  } catch { return g; }
+}
 function gateList(origin, listed) {
-  return [...new Set([origin, ...(listed || "").split(",").map((g) => g.trim().replace(/\/$/, "")).filter(Boolean)])];
+  const seen = new Set(), out = [];
+  for (const g of [origin, ...(listed || "").split(",").map((x) => x.trim().replace(/\/$/, "")).filter(Boolean)]) {
+    const k = gateKey(g);
+    if (!seen.has(k)) { seen.add(k); out.push(g); }
+  }
+  return out;
 }
 // Cổng `failed` vừa lỗi: chỉ chuyển nếu nó vẫn là cổng đang dùng (i). Nhiều lời gọi tới cùng cổng chết hết giờ cùng
 // lúc (làm mới mỗi 1,5 giây cộng lượt bán) thì chỉ lời gọi đầu tiên chuyển, không nhảy qua mọi cổng.
@@ -303,7 +356,26 @@ const byId = (id) => products.find((p) => p.product_id === id);
 function toast(msg, isErr = false) {
   const t = document.getElementById("toast");
   t.textContent = msg; t.className = isErr ? "err" : "";
+  const pt = document.getElementById("page-toast");
+  pt.textContent = msg; pt.className = isErr ? "err" : "";
+  pt.style.display = msg ? "block" : "none";
 }
+
+const ticketModal = document.getElementById("ticket-modal");
+function openTicket(focusProductId = null) {
+  ticketModal.hidden = false;
+  if (focusProductId != null) {
+    const idx = cart.findIndex((l) => l.product_id === focusProductId);
+    const inp = idx >= 0 ? document.querySelector(`#lines input[data-i="${idx}"]`) : null;
+    if (inp && !inp.disabled) { inp.focus(); inp.select(); }
+  }
+}
+function closeTicket() { ticketModal.hidden = true; }
+document.getElementById("open-ticket").addEventListener("click", () => openTicket());
+document.getElementById("close-ticket").addEventListener("click", closeTicket);
+document.getElementById("add-more").addEventListener("click", closeTicket);
+ticketModal.addEventListener("click", (ev) => { if (ev.target === ticketModal) closeTicket(); });
+addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !ticketModal.hidden) closeTicket(); });
 
 // ---------------------------------------------------------------------------
 // Ghi hộ (vòng 6, PT-14). Chi nhánh lỗi HANDOFF_AFTER_FAILS lần liên tiếp VÀ kết luận đa số (/replica/<X>/api/nodes, đúng bản sao sẽ ghi hộ) là OFFLINE thì
@@ -490,10 +562,16 @@ function match(p, q) {
   return String(p.product_id) === q || p.name.toLowerCase().includes(q);
 }
 
+const PAGE_SIZE = 10;
+let productPage = 1;
 function renderProducts() {
   const q = document.getElementById("search").value.trim();
   const rows = products.filter((p) => match(p, q));
-  document.getElementById("products").innerHTML = rows.length ? rows.map((p) => {
+  const total = rows.length, pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  productPage = Math.min(Math.max(1, productPage), pages);
+  const start = (productPage - 1) * PAGE_SIZE, end = Math.min(start + PAGE_SIZE, total);
+  const pageRows = rows.slice(start, end);
+  document.getElementById("products").innerHTML = pageRows.length ? pageRows.map((p) => {
     const low = p.qty_on_hand < p.reorder_point, off = !canSell(p), blocked = off && mode === "sale";
     return `<tr data-id="${p.product_id}" class="${off ? "off" : ""}">
       <td class="code">${p.product_id}</td>
@@ -503,17 +581,30 @@ function renderProducts() {
       <td class="act"><button type="button" class="add" data-id="${p.product_id}" aria-label="Thêm ${esc(p.name)} vào phiếu" ${blocked ? "disabled" : ""}>+ Thêm</button></td>
     </tr>`;
   }).join("") : `<tr><td colspan="5" class="none">Không có mặt hàng khớp "${esc(q)}".</td></tr>`;
+  const pg = document.getElementById("pager-products");
+  pg.hidden = total <= PAGE_SIZE;
+  pg.innerHTML = pg.hidden ? "" : `<span>Hiển thị ${start + 1}–${end} / ${total}</span><span class="pager-nav">` +
+    `<button type="button" data-pg="-1" aria-label="Trang trước" ${productPage <= 1 ? "disabled" : ""}>&lt;</button>` +
+    `<span>${productPage} / ${pages}</span>` +
+    `<button type="button" data-pg="1" aria-label="Trang sau" ${productPage >= pages ? "disabled" : ""}>&gt;</button></span>`;
 }
+document.getElementById("pager-products").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-pg]");
+  if (!b || b.disabled) return;
+  productPage += Number(b.dataset.pg);
+  renderProducts();
+});
 
 function addToCart(id) {
   if (!byId(id)) return;
   if (mode === "sale" && !canSell(byId(id))) return toast("Mặt hàng đã ngừng bán (danh mục trụ sở), không bán được. Vẫn nhập được.", true);
   const line = cart.find((l) => l.product_id === id);
   if (line) {
-    if (line.uncertain) return toast("Dòng này đang chờ gửi lại, chưa sửa số lượng được.", true);
+    if (line.uncertain) { openTicket(); return toast("Dòng này đang chờ gửi lại, chưa sửa số lượng được.", true); }
     line.qty = Math.min(1000, line.qty + 1); line.rid = null; line.msg = "";
   } else cart.push({ product_id: id, qty: 1, rid: null, uncertain: false, msg: "" });
   renderCart();
+  openTicket(id);
 }
 
 document.getElementById("products").addEventListener("click", (ev) => {
@@ -521,7 +612,7 @@ document.getElementById("products").addEventListener("click", (ev) => {
   if (tr) addToCart(Number(tr.dataset.id));
 });
 // Máy quét mã vạch gõ mã rồi Enter: thêm đúng mã đó, không thì thêm mặt hàng đầu tiên khớp
-document.getElementById("search").addEventListener("input", renderProducts);
+document.getElementById("search").addEventListener("input", () => { productPage = 1; renderProducts(); });
 document.getElementById("search").addEventListener("keydown", (ev) => {
   if (ev.key !== "Enter") return;
   const q = ev.target.value.trim();
@@ -554,10 +645,14 @@ function renderCart() {
       <button type="button" class="rm" data-rm="${i}" aria-label="Bỏ ${esc(p.name)} khỏi phiếu">×</button>
       ${msg}
     </li>`;
-  }).join("") : `<li class="empty-ticket">Phiếu trống. Chọn mặt hàng ở danh sách bên trái hoặc quét mã.</li>`;
+  }).join("") : `<li class="empty-ticket">Phiếu trống. Đóng thẻ này để chọn mặt hàng hoặc quét mã.</li>`;
   const units = cart.reduce((s, l) => s + l.qty, 0);
+  const totalPrice = ticketTotal(cart, products);
   document.getElementById("summary").innerHTML = cart.length ? `<b>${cart.length}</b> mặt hàng, <b>${units}</b> đơn vị` +
-    (sale ? `<span class="total">Tổng tiền: <b>${money(ticketTotal(cart, products))}</b></span>` : "") : "";
+    (sale ? `<span class="total">Tổng tiền: <b>${money(totalPrice)}</b></span>` : "") : "";
+  const openBtn = document.getElementById("open-ticket");
+  openBtn.className = cart.length ? "has-items" : "";
+  openBtn.textContent = (sale ? "Phiếu bán" : "Phiếu nhập") + (cart.length ? ` (${cart.length}` + (sale ? ` · ${money(totalPrice)}` : "") + ")" : " (0)");
   // Vòng 6: chờ kết luận hoặc chi nhánh đang phục hồi thì chưa gửi được; ghi hộ chỉ có bán
   const m = currentMode();
   document.getElementById("submit").disabled = !cart.length || m === "waiting" || m === "recovering";
@@ -617,6 +712,7 @@ document.getElementById("submit").addEventListener("click", async (ev) => {
   if (done && handoff) toast(`Đã ghi hộ ${done} mặt hàng qua bản sao ${via}; chi nhánh sẽ áp khi phục hồi.${total}` + (cart.length ? ` Còn ${cart.length} dòng lỗi.` : ""), !!cart.length);
   else if (done) toast(`${verb} ${done} mặt hàng.${total} Xử lý tại chỗ trong ${ms(spent)} ms.` + (cart.length ? ` Còn ${cart.length} dòng lỗi.` : ""), !!cart.length);
   else toast("Chưa ghi được dòng nào, xem lỗi ở từng dòng.", true);
+  if (done && !cart.length) closeTicket();
   renderCart(); refresh();
 });
 

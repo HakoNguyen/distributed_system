@@ -31,7 +31,7 @@
   body {
     margin: 0; background: var(--paper); color: var(--ink);
     font: 15px/1.45 var(--font); font-variant-numeric: tabular-nums;
-    display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh;
+    display: grid; grid-template-columns: clamp(176px, 14vw, 210px) minmax(0, 1fr); min-height: 100vh;
   }
   code { font: inherit; font-weight: 600; letter-spacing: .03em; }
   button { font: inherit; }
@@ -70,15 +70,26 @@
   #selftest { display: none; border-radius: 8px; padding: .4rem .6rem; font-weight: 600; }
 
   /* ================= Vùng chính ================= */
-  main { padding: 1.5rem 2rem 2.5rem; min-width: 0; max-width: 1400px; }
-  .page-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
-  .page-head h1 { margin: 0; font-size: 1.4rem; font-weight: 700; }
-  .page-head span { color: var(--muted); font-size: .88rem; }
+  main { padding: 1.2rem clamp(.9rem, 2vw, 1.8rem) 2rem; min-width: 0; width: 100%; }
+  .page-head { display: flex; align-items: baseline; justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-bottom: .9rem; }
+  .page-head h1 { margin: 0; font-size: 1.35rem; font-weight: 700; }
+  .page-head span { color: var(--muted); font-size: .86rem; }
+  .pager {
+    display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap;
+    padding: .55rem 1.1rem; border-top: 1px solid var(--rule); font-size: .84rem; color: var(--muted);
+  }
+  .pager-nav { display: inline-flex; align-items: center; gap: .45rem; }
+  .pager button {
+    font: inherit; font-weight: 700; min-width: 2rem; height: 2rem; padding: 0 .5rem;
+    border: 1px solid var(--rule); border-radius: 7px; background: var(--card); color: var(--ink); cursor: pointer;
+  }
+  .pager button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .pager button:disabled { opacity: .4; cursor: not-allowed; }
   #conn-error, #mono, #sys-alert { display: none; margin-bottom: 1rem; padding: .7rem 1rem; border-radius: 10px; font-weight: 500; }
   #conn-error { background: var(--alert-bg); color: var(--alert); }
   #mono { background: var(--pending-bg); color: #6B4300; }
   #mono b { font-weight: 700; }
-  #sys-alert { background: var(--alert-bg); color: var(--alert); margin-bottom: 0; }
+  #sys-alert { background: var(--alert-bg); color: var(--alert); }
   #sys-alert.warn { background: var(--pending-bg); color: #6B4300; }
   #sys-alert a { color: inherit; font-weight: 600; margin-left: .4rem; }
   #sys-alert.muted { background: var(--paper); color: var(--muted); font-weight: 400; }
@@ -89,6 +100,10 @@
   #sys-alert li small.kids { display: block; }
   #sys-alert p.direct { margin: .4rem 0 0; font-size: .85rem; font-weight: 400; color: var(--muted); }
   #incident-clear { margin-left: .5rem; font-size: .8rem; padding: .15rem .55rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--card); cursor: pointer; }
+  #incidents th.sev, #incidents td.sev { width: 3.2rem; text-align: center; }
+  #incidents .sev-dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; vertical-align: middle; }
+  #incidents .sev-dot.bad { background: var(--alert); }
+  #incidents .sev-dot.warn { background: #E5A00D; }
   #incidents td.name { white-space: normal; min-width: 14rem; }
   #incidents b.warn { color: var(--pending); }
   .card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; }
@@ -100,19 +115,35 @@
   .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
 
   /* ---------- Ô số liệu ---------- */
-  .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1rem; }
-  .kpi { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: .9rem 1.1rem; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: .85rem; }
+  .kpi { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: .85rem 1rem; min-width: 0; }
   .kpi span { color: var(--muted); font-size: .85rem; }
-  .kpi b { display: block; font-size: 1.7rem; font-weight: 700; margin: .15rem 0 .05rem; letter-spacing: -.01em; }
+  .kpi b { display: block; font-size: clamp(1.35rem, 1.8vw, 1.7rem); font-weight: 700; margin: .15rem 0 .05rem; letter-spacing: -.01em; overflow-wrap: anywhere; }
   .kpi small { color: var(--muted); font-size: .82rem; }
   .kpi.warn b { color: var(--pending); }
   .kpi.bad b { color: var(--alert); }
 
   /* ---------- Bảng ---------- */
-  .table-wrap { overflow-x: auto; }
+  .table-wrap { overflow-x: auto; width: 100%; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { padding: .55rem 1.1rem; border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap; }
-  th { font-weight: 600; font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; background: #FAFBFC; position: sticky; top: 0; }
+  th, td { padding: .5rem clamp(.45rem, .85vw, .85rem); border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+  th { font-weight: 600; font-size: .74rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; background: #FAFBFC; position: sticky; top: 0; white-space: normal; line-height: 1.25; vertical-align: middle; }
+  #node-table th:nth-child(1), #node-table td:nth-child(1) { text-align: left; white-space: nowrap; }
+  #node-table th:nth-child(2), #node-table td:nth-child(2) { text-align: left; }
+  #node-table th:nth-child(3), #node-table td:nth-child(3) { text-align: left; white-space: nowrap; }
+  #node-table th:nth-child(4), #node-table td:nth-child(4),
+  #node-table th:nth-child(5), #node-table td:nth-child(5),
+  #node-table th:nth-child(7), #node-table td:nth-child(7) { text-align: center; }
+  #node-table th:nth-child(6), #node-table td:nth-child(6),
+  #node-table th:nth-child(8), #node-table td:nth-child(8),
+  #node-table th:nth-child(9), #node-table td:nth-child(9),
+  #node-table th:nth-child(10), #node-table td:nth-child(10) { text-align: right; font-variant-numeric: tabular-nums; }
+  #replica-table th:nth-child(2), #replica-table td:nth-child(2),
+  #replica-table th:nth-child(3), #replica-table td:nth-child(3),
+  #replica-table th:nth-child(4), #replica-table td:nth-child(4) { text-align: center; font-variant-numeric: tabular-nums; }
+  #replica-table th:nth-child(5), #replica-table td:nth-child(5),
+  #replica-table th:nth-child(6), #replica-table td:nth-child(6) { text-align: left; }
+  #branches td.name, #inv td.name, #cat-table td.name, #tr-table td.name, #lowstock td.name { white-space: normal; }
   th.b { color: var(--c); }
   th.b small { display: block; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--alert); }
   .name { text-align: left; }
@@ -174,7 +205,7 @@
   #gossip b, #stats b { color: var(--ink); }
 
   /* ---------- Sơ đồ đồng bộ ---------- */
-  #topo-svg { width: 100%; max-width: 860px; max-height: 340px; display: block; margin: 0 auto; }
+  #topo-svg { width: 100%; max-width: 960px; height: auto; max-height: 360px; display: block; margin: 0 auto; }
   .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem 1.1rem; font-size: .8rem; color: var(--muted); padding-bottom: .9rem; }
   .legend i { display: inline-block; width: 1.2rem; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: .3rem; }
   .col-label { font: 500 12px var(--font); fill: var(--muted); text-anchor: middle; }
@@ -248,18 +279,21 @@
   .steps small { grid-column: 2 / 4; color: var(--muted); font-size: .82rem; }
   #trace p.note { margin: .5rem 0 0; padding-top: .6rem; border-top: 1px solid var(--rule); font-size: .78rem; color: var(--muted); }
 
-  @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-2, .events-layout { grid-template-columns: minmax(0, 1fr); } #trace { position: static; } }
-  @media (max-width: 760px) {
+  @media (max-width: 1200px) {
+    th, td { font-size: .9rem; padding: .45rem .55rem; }
+    .grid-2, .events-layout { grid-template-columns: minmax(0, 1fr); }
+    #trace { position: static; }
+  }
+  @media (max-width: 960px) {
     /* minmax(0, 1fr): cột không bị nội dung không xuống dòng (menu tab, bảng) kéo rộng ra ngoài màn hình */
     body { grid-template-columns: minmax(0, 1fr); }
-    aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); min-width: 0; }
-    nav[role="tablist"] { flex-direction: row; overflow-x: auto; }
-    nav button { white-space: nowrap; }
-    .side-status { margin-top: 0; }
-    main { padding: 1rem; }
+    aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); min-width: 0; padding: .8rem 1rem; gap: .7rem; }
+    nav[role="tablist"] { flex-direction: row; flex-wrap: wrap; gap: 4px; }
+    nav button { white-space: nowrap; padding: .42rem .65rem; font-size: .88rem; }
+    .side-status { margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); padding-top: .6rem; }
+    main { padding: .9rem; }
     .page-head span { flex-basis: 100%; }
   }
-  @media (max-width: 560px) { .kpis { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { td.flash { animation: none; } .pulse { display: none; } }
 </style>
 </head>
@@ -292,11 +326,11 @@
 <main>
   <div id="conn-error" role="alert"></div>
   <div id="mono" role="status"></div>
+  <div id="sys-alert" role="status"></div>
 
   <!-- ================= Tổng quan: góc nhìn của người quản lý ================= -->
   <section id="panel-tong-quan" role="tabpanel" aria-labelledby="tab-tong-quan" class="stack">
     <div class="page-head"><h1>Tổng quan</h1><span id="updated"></span></div>
-    <div id="sys-alert" role="status"></div>
     <div class="kpis">
       <div class="kpi" id="kpi-total"><span>Tồn toàn chuỗi</span><b>–</b><small></small></div>
       <div class="kpi" id="kpi-low"><span>Cần đặt thêm</span><b>–</b><small></small></div>
@@ -304,15 +338,14 @@
       <div class="kpi" id="kpi-sync"><span>Đồng bộ về trụ sở</span><b>–</b><small></small></div>
       <div class="kpi" id="kpi-revenue"><span>Doanh thu hôm nay</span><b>–</b><small></small></div>
     </div>
-    <div class="grid-2">
-      <div class="card">
-        <div class="card-head"><h2>Chi nhánh</h2><span>heartbeat và đồng bộ là hai trạng thái riêng</span></div>
-        <div class="table-wrap"><table id="branches"></table></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h2>Cần đặt thêm hàng</h2><span id="low-more"></span></div>
-        <div class="table-wrap"><table id="lowstock"></table></div>
-      </div>
+    <div class="card">
+      <div class="card-head"><h2>Chi nhánh</h2><span>heartbeat và đồng bộ là hai trạng thái riêng</span></div>
+      <div class="table-wrap"><table id="branches"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Cần đặt thêm hàng</h2><span id="low-more"></span></div>
+      <div class="table-wrap"><table id="lowstock"></table></div>
+      <div class="pager" id="pager-lowstock" hidden></div>
     </div>
   </section>
 
@@ -328,6 +361,7 @@
         <span id="inv-count"></span>
       </div>
       <div class="table-wrap"><table id="inv"></table></div>
+      <div class="pager" id="pager-inv" hidden></div>
     </div>
   </section>
 
@@ -351,6 +385,7 @@
     <div class="card">
       <div class="card-head"><h2>Phiếu điều chuyển</h2><span id="tr-count"></span></div>
       <div class="table-wrap"><table id="tr-table"></table></div>
+      <div class="pager" id="pager-tr" hidden></div>
     </div>
   </section>
 
@@ -375,6 +410,7 @@
     <div class="card">
       <div class="card-head"><h2>Danh mục</h2><span id="cat-count"></span></div>
       <div class="table-wrap"><table id="cat-table"></table></div>
+      <div class="pager" id="pager-cat" hidden></div>
     </div>
   </section>
 
@@ -382,7 +418,10 @@
   <section id="panel-su-kien" role="tabpanel" aria-labelledby="tab-su-kien" class="stack" hidden>
     <div class="page-head"><h1>Sự kiện</h1><span>bấm một dòng để xem đường đi của nó</span></div>
     <div class="events-layout">
-      <div class="card"><div class="ev-scroll"><table id="events"></table></div></div>
+      <div class="card">
+        <div class="table-wrap"><table id="events"></table></div>
+        <div class="pager" id="pager-events" hidden></div>
+      </div>
       <div class="card" id="trace" aria-live="polite">
         <div id="trace-empty">Chọn một sự kiện để xem nó tới từng bản sao lúc nào.</div>
         <div id="trace-body" hidden>
@@ -432,6 +471,7 @@
       <div class="card-head"><h2>Nhật ký sự cố</h2><span>trên trình duyệt này; mới nhất trên cùng
         <button type="button" id="incident-clear">Xoá nhật ký</button></span></div>
       <div class="table-wrap"><table id="incidents"></table></div>
+      <div class="pager" id="pager-incidents" hidden></div>
     </div>
   </section>
 </main>
@@ -469,8 +509,20 @@ function fmtMs(ms) {
 // GATEWAYS (/lb/gateways.json), như bootstrap.servers của Kafka. Hàm thuần, kiểm bằng ?selftest=1.
 // listed: chuỗi GATEWAYS; null khi mở thẳng một bản sao (không có cổng dự phòng).
 // ---------------------------------------------------------------------------
+function gateKey(g) {
+  try {
+    const u = new URL(g);
+    const h = u.hostname === "localhost" || u.hostname.endsWith(".localhost") || u.hostname === "127.0.0.1" ? "loopback" : u.hostname;
+    return `${u.protocol}//${h}:${u.port || (u.protocol === "https:" ? "443" : "80")}`;
+  } catch { return g; }
+}
 function gateList(origin, listed) {
-  return [...new Set([origin, ...(listed || "").split(",").map((g) => g.trim().replace(/\/$/, "")).filter(Boolean)])];
+  const seen = new Set(), out = [];
+  for (const g of [origin, ...(listed || "").split(",").map((x) => x.trim().replace(/\/$/, "")).filter(Boolean)]) {
+    const k = gateKey(g);
+    if (!seen.has(k)) { seen.add(k); out.push(g); }
+  }
+  return out;
 }
 // Cổng `failed` vừa lỗi: chỉ chuyển nếu nó vẫn là cổng đang dùng (i), để lỗi muộn của cổng cũ không làm nhảy thêm
 const nextGate = (gates, i, failed = i) => (failed === i ? (i + 1) % gates.length : i);
@@ -572,6 +624,25 @@ function showTab(id, focus) {
   }
   if (focus) document.getElementById(`tab-${id}`).focus();
   try { history.replaceState(null, "", `${location.search}#${id}`); } catch { /* xem file:// */ }
+}
+
+// Phân trang tối đa 10 dòng/bảng, giữ nguyên trang hiện tại qua các lần tự làm mới
+const PAGE_SIZE = 10;
+const tablePage = {};
+function paginate(key, rows, pagerId) {
+  const total = rows.length, pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Math.min(Math.max(1, tablePage[key] || 1), pages);
+  tablePage[key] = page;
+  const start = (page - 1) * PAGE_SIZE, end = Math.min(start + PAGE_SIZE, total);
+  const el = document.getElementById(pagerId);
+  if (el) {
+    el.hidden = total <= PAGE_SIZE;
+    el.innerHTML = el.hidden ? "" : `<span>Hiển thị ${start + 1}–${end} / ${total}</span><span class="pager-nav">` +
+      `<button type="button" data-pg-key="${key}" data-pg-delta="-1" aria-label="Trang trước" ${page <= 1 ? "disabled" : ""}>&lt;</button>` +
+      `<span>${page} / ${pages}</span>` +
+      `<button type="button" data-pg-key="${key}" data-pg-delta="1" aria-label="Trang sau" ${page >= pages ? "disabled" : ""}>&gt;</button></span>`;
+  }
+  return { items: rows.slice(start, end), start };
 }
 const nav = document.querySelector('nav[role="tablist"]');
 nav.addEventListener("click", (ev) => { const b = ev.target.closest('[role="tab"]'); if (b) showTab(b.dataset.tab); });
@@ -742,7 +813,7 @@ function renderNodeTable(nodes, sync, statuses) {
       <td class="name"><span class="bname">CN${n.branch_id}</span></td>
       <td class="${n.alive ? "" : "bad"}">${n.alive ? ago(n.last_seen) : "mất liên lạc"}</td>
       <td title="Góc nhìn của từng bản sao theo tuổi heartbeat nó nhận (ONLINE dưới 8 giây, SUSPECT tới 15 giây, OFFLINE từ 15 giây)">${
-        Object.entries(n.views || {}).map(([k, v]) => `<span class="${VIEW_CLS[v] ?? "muted"}">${esc(k)}: ${VIEW_TXT[v] ?? "–"}</span>`).join(" ")}</td>
+        Object.entries(n.views || {}).map(([k, v]) => `<span class="${VIEW_CLS[v] ?? "muted"}">${esc(k)}: ${VIEW_TXT[v] ?? "–"}</span>`).join(" · ")}</td>
       <td class="${b.s === "bad" ? "bad" : b.s === "warn" ? "warn" : ""}">${VIEW_TXT[n.verdict] ?? "–"}</td>
       <td class="${b.relayBad ? "bad" : ""}" title="Relay của chi nhánh gửi outbox lên cụm Redpanda (relay_status)">${b.send}</td>
       <td class="${n.outbox_backlog > 0 ? "warn" : ""}">${n.outbox_backlog}</td>
@@ -779,8 +850,9 @@ function renderKpis(view, sync) {
   setKpi("kpi-revenue", money(rev.amount), `${rev.sales} lượt bán, theo dữ liệu bản sao ${view.served_by} đã nhận`);
 }
 
-let suggestions = [];
+let suggestions = [], lowStockArgs = null;
 function renderLowStock(items, nodes, transfers) {
+  lowStockArgs = [items, nodes, transfers];
   const alive = new Map(nodes.map((n) => [n.branch_id, n.alive]));
   suggestions = suggestTransfers(items, transfers);
   const sug = new Map(suggestions.map((s, i) => [`${s.product_id}:${s.to}`, i]));
@@ -788,8 +860,8 @@ function renderLowStock(items, nodes, transfers) {
       .filter(([, c]) => c.below_reorder)
       .map(([b, c]) => ({ b: Number(b), p, c, ratio: c.qty / p.reorder_point })))
     .sort((x, y) => x.ratio - y.ratio);
-  const shownRows = rows.slice(0, 8);
-  document.getElementById("low-more").textContent = rows.length > 8 ? `và ${rows.length - 8} mục khác, xem tab Tồn kho` : "";
+  const { items: shownRows } = paginate("lowstock", rows, "pager-lowstock");
+  document.getElementById("low-more").textContent = rows.length ? `${rows.length} mục dưới ngưỡng` : "";
   document.getElementById("lowstock").innerHTML = rows.length
     ? `<thead><tr><th class="name">Chi nhánh</th><th class="name">Mặt hàng</th><th>Tồn / ngưỡng</th></tr></thead><tbody>` +
       shownRows.map(({ b, p, c, ratio }) => {
@@ -797,7 +869,7 @@ function renderLowStock(items, nodes, transfers) {
         return `<tr style="--c:${color(b)}">
         <td class="name"><span class="bname">CN${b}</span></td>
         <td class="name">${esc(p.name)}${alive.get(b) === false ? ` <small class="muted">(số cũ)</small>` : ""}${s
-          ? `<br><button type="button" data-suggest="${i}" title="Gợi ý điều chuyển: CN${s.from} còn thừa (giữ lại gấp đôi ngưỡng); mở phiếu ở tab Điều chuyển">Chuyển ${s.qty} từ CN${s.from}</button>` : ""}</td>
+          ? ` <button type="button" data-suggest="${i}" title="Gợi ý điều chuyển: CN${s.from} còn thừa (giữ lại gấp đôi ngưỡng); mở phiếu ở tab Điều chuyển">Chuyển ${s.qty} từ CN${s.from}</button>` : ""}</td>
         <td class="low">${c.qty} / ${p.reorder_point} ${esc(p.unit)}<span class="bar"><i style="width:${Math.round(Math.min(1, ratio) * 100)}%"></i></span></td>
       </tr>`;
       }).join("") + `</tbody>`
@@ -805,7 +877,20 @@ function renderLowStock(items, nodes, transfers) {
 }
 
 let invData = null;
-function renderInventory(items, nodes) {
+function diffQty(items) {
+  const changed = new Set();
+  for (const p of items) {
+    for (const [b, c] of Object.entries(p.by_branch)) {
+      const key = `${p.product_id}-${b}`;
+      if (!firstRender && prevQty.has(key) && prevQty.get(key) !== c.qty) changed.add(key);
+      prevQty.set(key, c.qty);
+    }
+  }
+  firstRender = false;
+  return changed;
+}
+
+function renderInventory(items, nodes, changed = new Set()) {
   invData = { items, nodes };
   const q = document.getElementById("inv-search").value.trim().toLowerCase();
   const onlyLow = document.getElementById("inv-low").checked;
@@ -819,18 +904,17 @@ function renderInventory(items, nodes) {
   document.getElementById("inv-count").innerHTML = `${rows.length}/${items.length} mặt hàng` +
     (viaRec ? ` · <i class="via"></i> số đọc thẳng từ chi nhánh (đối soát)` : "");
 
+  const { items: pageRows } = paginate("inv", rows, "pager-inv");
   const head = `<tr><th class="id">Mã</th><th class="name">Mặt hàng</th>` +
     branches.map((b) => `<th class="b" style="--c:${color(b)}">CN${b}${alive.get(b) === false ? "<small>số cũ</small>" : ""}</th>`).join("") +
     `<th>Ngưỡng</th><th title="Đã xuất mà chưa nhận (PT-16)">Đang đi đường</th><th>Toàn chuỗi</th></tr>`;
 
-  const body = rows.map((p) => {
+  const body = pageRows.map((p) => {
     const cells = branches.map((b) => {
       const c = p.by_branch[b];
       if (!c) return `<td class="stale">–</td>`;
       const key = `${p.product_id}-${b}`;
-      const changed = !firstRender && prevQty.has(key) && prevQty.get(key) !== c.qty;
-      prevQty.set(key, c.qty);
-      const cls = [c.below_reorder ? "low" : "", alive.get(b) === false ? "stale" : "", changed ? "flash" : ""].join(" ");
+      const cls = [c.below_reorder ? "low" : "", alive.get(b) === false ? "stale" : "", changed.has(key) ? "flash" : ""].join(" ");
       const title = [`Biến động #${c.last_movement}`,
                      c.below_reorder ? `Dưới ngưỡng đặt lại (${p.reorder_point})` : "",
                      c.source === "reconcile" ? "Số đọc thẳng từ chi nhánh khi mất broker (đối soát)" : "",
@@ -844,21 +928,22 @@ function renderInventory(items, nodes) {
   }).join("") || `<tr class="empty-row"><td colspan="${branches.length + 5}">Không có mặt hàng khớp bộ lọc.</td></tr>`;
 
   document.getElementById("inv").innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
-  firstRender = false;
 }
-document.getElementById("inv-search").addEventListener("input", () => invData && renderInventory(invData.items, invData.nodes));
-document.getElementById("inv-low").addEventListener("change", () => invData && renderInventory(invData.items, invData.nodes));
+document.getElementById("inv-search").addEventListener("input", () => { tablePage.inv = 1; invData && renderInventory(invData.items, invData.nodes); });
+document.getElementById("inv-low").addEventListener("change", () => { tablePage.inv = 1; invData && renderInventory(invData.items, invData.nodes); });
 
-let catData = [];
+let catData = [], catArgs = null;
 function renderCatalog(view, latest) {
+  catArgs = [view, latest];
   catData = view.catalog || [];
   const lag = catalogLag(view.nodes, latest);
   document.getElementById("cat-versions").textContent = `bản sao ${view.served_by}: phiên bản ${view.catalog_version}` +
     view.nodes.map((n) => ` · CN${n.branch_id}: ${n.catalog_version ?? "–"}`).join("") + (lag.length ? ` (mới nhất ${latest})` : "");
   setDot("danh-muc", lag.length ? "warn" : "ok");
   document.getElementById("cat-count").textContent = `${catData.length} mặt hàng, ${catData.filter((c) => !c.active).length} ngừng bán`;
+  const { items: pageRows } = paginate("cat", catData, "pager-cat");
   document.getElementById("cat-table").innerHTML = `<thead><tr><th class="id">Mã</th><th class="name">Mặt hàng</th><th>Giá</th><th>Ngưỡng</th><th>Phiên bản</th><th></th></tr></thead><tbody>` +
-    catData.map((c) => `<tr><td class="id">${c.product_id}</td>
+    pageRows.map((c) => `<tr><td class="id">${c.product_id}</td>
       <td class="name">${esc(c.name)} <small class="muted">${esc(c.unit)}</small>${c.active ? "" : `<span class="tag-off">Ngừng bán</span>`}</td>
       <td>${money(c.price)}</td><td class="muted">${c.reorder_point}</td><td class="muted">${c.version}</td>
       <td><button type="button" data-edit="${c.product_id}">Sửa</button> <button type="button" data-toggle="${c.product_id}">${c.active ? "Ngừng bán" : "Bán lại"}</button></td></tr>`).join("") + `</tbody>`;
@@ -896,8 +981,9 @@ document.getElementById("cat-table").addEventListener("click", (ev) => {
 // ---------------------------------------------------------------------------
 // Điều chuyển (vòng 10): form tạo phiếu, bảng theo dõi, nút huỷ (chỉ khi còn chờ xuất)
 // ---------------------------------------------------------------------------
-let trData = [];
+let trData = [], trView = null;
 function renderTransfers(view) {
+  trView = view;
   trData = view.transfers || [];
   const opt = (sel, items, keep) => {
     const el = document.getElementById(sel), v = el.value;
@@ -915,9 +1001,10 @@ function renderTransfers(view) {
   const stuck = trData.filter((t) => t.status === "SHIPPED" && t.age_s >= TRANSFER_STUCK_S);
   setDot("dieu-chuyen", stuck.length ? "warn" : "ok");
   document.getElementById("tr-count").textContent = `${open.length} phiếu đang mở, ${trData.length} phiếu gần nhất (theo bản sao ${view.served_by})`;
+  const { items: pageRows } = paginate("tr", trData, "pager-tr");
   document.getElementById("tr-table").innerHTML = trData.length
     ? `<thead><tr><th class="id">Phiếu</th><th class="name">Mặt hàng</th><th>Từ → tới</th><th>SL</th><th class="name">Trạng thái</th><th>Bước gần nhất</th><th></th></tr></thead><tbody>` +
-      trData.map((t) => {
+      pageRows.map((t) => {
         const st = transferText(t);
         return `<tr><td class="id" title="${esc(t.transfer_id)}">${esc(shortId(t.transfer_id))}</td><td class="name">${esc(t.name)}</td>
           <td>CN${t.from_branch} → CN${t.to_branch}</td><td>${t.qty}</td>
@@ -975,11 +1062,13 @@ function renderEvents(events) {
   // Danh sách xếp theo lúc bản sao này nhận, nên cột giờ cũng là lúc nhận (giờ chi nhánh ghi nằm ở tooltip)
   const head = `<thead><tr><th title="Lúc bản sao này nhận sự kiện">Nhận lúc</th><th class="name">Chi nhánh</th><th class="name">Mặt hàng</th><th>SL</th><th>Còn</th>` +
                `<th title="Từ lúc chi nhánh ghi tới lúc bản sao này nhận">Trễ</th></tr></thead>`;
+  const { items: pageRows, start } = paginate("events", events, "pager-events");
   if (!events.length) {
     el.innerHTML = head + `<tbody><tr class="empty-row"><td colspan="6">Chưa có lượt bán hay nhập nào. Thử bán một món ở màn hình quầy của chi nhánh.</td></tr></tbody>`;
     return;
   }
-  el.innerHTML = head + "<tbody>" + events.map((e, i) => {
+  el.innerHTML = head + "<tbody>" + pageRows.map((e, idx) => {
+    const i = start + idx;
     const late = e.lag_ms > 5000;
     const sel = Boolean(traced && evKey(traced) === evKey(e));
     return `<tr data-i="${i}" tabindex="0" aria-selected="${sel}" title="#${e.movement_id}: ${e.move_type === "SALE" ? "bán" : "nhập"}, bấm để truy vết">
@@ -1403,24 +1492,26 @@ function loadIncidents() {
 }
 const alertState = { recs: {}, log: loadIncidents(), ticks: 0 };
 let savedLog = "";
-function renderIncidents() {
+function renderIncidents(force = false) {
   const s = JSON.stringify(alertState.log);
-  if (s === savedLog) return;
+  if (!force && s === savedLog) return;
   savedLog = s;
   try { localStorage.setItem(INCIDENTS, s); } catch { /* chỉ giữ trong bộ nhớ */ }
   const rows = [...alertState.log].reverse();
+  const { items: pageRows } = paginate("incidents", rows, "pager-incidents");
   const dur = (e) => fmtMs((e.end ?? Date.now()) - e.start).replace(/^\+/, "");
   document.getElementById("incidents").innerHTML = rows.length
-    ? `<thead><tr><th class="name">Mức</th><th class="name">Sự cố</th><th>Bắt đầu</th><th>Kết thúc</th><th>Kéo dài</th></tr></thead><tbody>` +
-      rows.map((e) => `<tr><td class="name"><span class="pill ${e.s}">${e.s === "bad" ? "đỏ" : "vàng"}</span></td><td class="name">${esc(e.text)}</td>` +
+    ? `<thead><tr><th class="sev">Mức</th><th class="name">Sự cố</th><th>Bắt đầu</th><th>Kết thúc</th><th>Kéo dài</th></tr></thead><tbody>` +
+      pageRows.map((e) => `<tr><td class="sev"><i class="sev-dot ${e.s}" title="${e.s === "bad" ? "Nghiêm trọng" : "Cảnh báo"}" aria-label="${e.s === "bad" ? "Nghiêm trọng" : "Cảnh báo"}"></i></td><td class="name">${esc(e.text)}</td>` +
         `<td>${e.approx ? "~" : ""}${when(e.start)}</td><td>${e.end == null ? `<b class="warn">đang diễn ra</b>` : (e.endApprox ? "~" : "") + when(e.end) +
           (e.into ? `<br><small class="muted">gộp vào: ${esc(e.into)}</small>` : "")}</td>` +
         `<td>${e.end == null ? "–" : dur(e)}</td></tr>`).join("") + `</tbody>`
     : `<tbody><tr class="empty-row"><td>Chưa có sự cố nào từ lúc mở trang này trên trình duyệt này.</td></tr></tbody>`;
 }
 document.getElementById("incident-clear").addEventListener("click", () => {
+  tablePage.incidents = 1;
   alertState.log.splice(0, alertState.log.length, ...alertState.log.filter((e) => e.end == null));
-  renderIncidents();
+  renderIncidents(true);
 });
 
 // D-18: dò mọi cổng vào; lỗi thì ghi lúc lỗi đầu, trả lời lại thì xoá (cảnh báo tự tắt, trang vẫn ở cổng mới)
@@ -1436,7 +1527,22 @@ async function probeGates() {
     } catch { gateDown[g] ??= Date.now(); } finally { clearTimeout(tm); }
   }));
 }
-document.getElementById("sys-alert").addEventListener("click", (ev) => {
+const PAGE_RERENDER = {
+  lowstock: () => lowStockArgs && renderLowStock(...lowStockArgs),
+  inv: () => invData && renderInventory(invData.items, invData.nodes),
+  tr: () => trView && renderTransfers(trView),
+  cat: () => catArgs && renderCatalog(...catArgs),
+  events: () => renderEvents(shownEvents),
+  incidents: () => renderIncidents(true),
+};
+document.querySelector("main").addEventListener("click", (ev) => {
+  const pg = ev.target.closest("button[data-pg-key]");
+  if (pg && !pg.disabled) {
+    const k = pg.dataset.pgKey;
+    tablePage[k] = (tablePage[k] || 1) + Number(pg.dataset.pgDelta);
+    PAGE_RERENDER[k]?.();
+    return;
+  }
   const a = ev.target.closest("[data-goto]");
   if (a) { ev.preventDefault(); showTab(a.dataset.goto); }
 });
@@ -1661,7 +1767,10 @@ async function refresh() {
     if (cmp.accept) {
       shown = o;
       lagging.delete(o.served_by);
-      renderInventory(o.inventory, o.nodes); renderLowStock(o.inventory, o.nodes, o.transfers); renderEvents(o.events);
+      const changed = diffQty(o.inventory);
+      renderInventory(o.inventory, o.nodes, changed);
+      renderLowStock(o.inventory, o.nodes, o.transfers);
+      renderEvents(o.events);
       renderTransfers(o);
       renderSync(syncState(o.digest), o.digest);
       document.getElementById("updated").textContent = `cập nhật ${clock(Date.now())} · bản sao ${o.served_by}`;

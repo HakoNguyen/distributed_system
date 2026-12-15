@@ -12,48 +12,89 @@
     --alert: #C8312A; --alert-bg: #FCEEED; --pending: #A86A00; --pending-bg: #FFF5E0; --ok: #0E7C66; --ok-bg: #E4F4EF;
     --c: #0E7C66;   /* màu chi nhánh, JS đổi theo BRANCH_ID */
     --font: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --gutter: clamp(1rem, 4vw, 3.5rem);   /* lề trái/phải của trang */
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.45 var(--font); font-variant-numeric: tabular-nums; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.45 var(--font); font-variant-numeric: tabular-nums;
+         display: grid; grid-template-columns: clamp(200px, 16vw, 240px) minmax(0, 1fr); min-height: 100vh; }
   button { font: inherit; cursor: pointer; }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
 
-  /* ---------- Đầu trang ---------- */
-  header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
-           background: var(--card); border-bottom: 1px solid var(--rule); border-top: 4px solid var(--c); padding: .7rem 1.5rem; }
-  .who { display: flex; align-items: baseline; gap: .7rem; }
-  header h1 { margin: 0; font-size: 1.3rem; font-weight: 700; }
-  header .role { color: var(--muted); }
-  #links { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: .85rem; }
-  #links::before { content: "Kết nối tới trung tâm"; color: var(--muted); margin-right: .2rem; }
-  #links span { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--rule); border-radius: 999px;
-                padding: .15rem .65rem; color: var(--ink); background: var(--card); }
-  #links span::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--ok); }
-  #links span.down::before { background: var(--alert); }
-  #links span b { color: var(--ink); font-weight: 600; }
-  #links span.down { border-color: var(--alert); color: var(--alert); }
-  #links span.down b { color: var(--alert); }
-  #link { padding: .5rem 1.5rem; font-size: .9rem; background: var(--ok-bg); color: var(--ok); font-weight: 500; }
-  #link.busy { background: var(--pending-bg); color: var(--pending); }
-  #link.down { background: var(--alert-bg); color: var(--alert); }
-  #link b { font-weight: 700; }
+  /* ---------- Thanh bên ---------- */
+  body > aside { background: var(--card); border-right: 1px solid var(--rule); border-top: 4px solid var(--c); position: sticky; top: 0;
+          height: 100vh; overflow-y: auto; padding: 1.5rem 1rem 1.2rem; display: flex; flex-direction: column; gap: 1.3rem; }
+  .brand { padding: 0 .6rem; }
+  .brand small { display: block; font-size: .74rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--c); }
+  .brand h1 { margin: .15rem 0 0; font-size: 1.2rem; line-height: 1.3; }
+  .brand span { display: block; color: var(--muted); font-size: .82rem; margin-top: .15rem; }
+  nav, nav .seg { display: flex; flex-direction: column; gap: 2px; }
+  .nav-sep { margin: .8rem .75rem .25rem; font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  nav button, nav a { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: .65rem;
+                      padding: .6rem .75rem; border-radius: 9px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+  nav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  nav button:hover, nav a:hover { background: var(--paper); color: var(--ink); }
+  nav button:focus-visible, nav a:focus-visible { outline: 2px solid var(--c); outline-offset: -2px; }
+  nav button[aria-checked="true"] { background: color-mix(in srgb, var(--c) 12%, #fff); color: var(--c); font-weight: 600; }
+  nav button:disabled { cursor: not-allowed; opacity: .5; }
+  body.view-transfer nav .seg button[aria-checked="true"] { background: none; color: var(--muted); font-weight: 500; }
+  body.view-transfer #nav-transfer { background: color-mix(in srgb, var(--c) 12%, #fff); color: var(--c); font-weight: 600; }
+  body.view-transfer #products-card { display: none; }
+  #tr-count { margin-left: auto; min-width: 1.3rem; padding: 0 .35rem; border-radius: 999px; background: var(--pending); color: #fff;
+              font-size: .72rem; font-weight: 700; line-height: 1.3rem; text-align: center; }
+  .side-foot { margin-top: auto; display: grid; gap: .5rem; }
+
+  /* ---------- Phần chính ---------- */
+  main { min-width: 0; padding: 1.5rem var(--gutter) 2.5rem; display: grid; gap: 1.1rem; align-content: start; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: .8rem 1rem; flex-wrap: wrap; }
+  .page-head h2 { margin: 0; font-size: 1.5rem; }
+  .page-head p { margin: .1rem 0 0; color: var(--muted); }
+  .top-right { display: flex; align-items: center; gap: .8rem; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .85rem; }
+  .kpi { background: var(--card); border: 1px solid var(--rule); border-left: 4px solid var(--c); border-radius: 12px; padding: .8rem 1rem; }
+  .kpi span { display: block; font-size: .84rem; color: var(--muted); }
+  .kpi b { font-size: 1.6rem; font-weight: 700; }
+  .kpi.alert { border-left-color: var(--alert); } .kpi.alert b { color: var(--alert); }
+  .kpi.warn { border-left-color: var(--pending); } .kpi.warn b { color: var(--pending); }
+  .card-head { padding: .8rem 1rem; border-bottom: 1px solid var(--rule); font-weight: 600; }
+  /* Trạng thái gửi lên trụ sở, viết bằng lời thường; chi tiết nằm trong khung chuông */
+  #sync { display: inline-flex; align-items: center; gap: .45rem; padding: .3rem .8rem; border-radius: 999px; font-size: .88rem; font-weight: 500;
+          background: var(--ok-bg); color: var(--ok); }
+  #sync::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: currentColor; }
+  #sync.busy { background: var(--pending-bg); color: var(--pending); }
+  #sync.down { background: var(--alert-bg); color: var(--alert); }
+
+  /* ---------- Chuông thông báo (góc phải trên, như dashboard) ---------- */
+  .notif-wrap { position: relative; }
+  #bell { position: relative; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 50%;
+          border: 1px solid var(--rule); background: var(--card); color: var(--ink); }
+  #bell:hover, #bell[aria-expanded="true"] { border-color: var(--c); color: var(--c); }
+  #bell svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #bell-count { position: absolute; top: -4px; right: -4px; min-width: 1.15rem; height: 1.15rem; padding: 0 .25rem; border-radius: 999px;
+                font-size: .7rem; font-weight: 700; line-height: 1.15rem; text-align: center; color: #fff; background: var(--pending);
+                border: 2px solid var(--card); box-sizing: content-box; }
+  #bell-count.bad { background: var(--alert); }
+  #notif { position: absolute; top: calc(100% + .5rem); right: 0; z-index: 40; width: min(440px, calc(100vw - 2rem));
+           background: var(--card); border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 12px 32px rgba(16, 24, 40, .16); }
+  .notif-head { padding: .8rem 1rem; border-bottom: 1px solid var(--rule); }
+  #link { max-height: 55vh; overflow-y: auto; padding: .3rem 1rem .7rem; font-size: .9rem; }
+  #link p { margin: .6rem 0; color: var(--muted); }
   /* Vòng 6: lượt ghi hộ bị từ chối, phục hồi chưa gom đủ */
-  #link .al { padding: .15rem 0 .15rem .7rem; border-left: 3px solid var(--alert); color: var(--alert); overflow-wrap: anywhere; }
-  #link .al + .al { margin-top: .3rem; }
-  #link .al.warn { border-left-color: var(--pending); color: var(--pending); }
-  #link .al small { font-weight: 400; opacity: .85; white-space: nowrap; }
-  #link .ack { margin-left: .3rem; font: inherit; font-size: .8rem; padding: .05rem .5rem; border: 1px solid currentColor; border-radius: 6px; background: var(--card); color: inherit; cursor: pointer; }
+  #link .al { margin-top: .45rem; padding: .3rem 0 .3rem .8rem; border-left: 3px solid var(--alert); color: var(--alert); font-weight: 500; overflow-wrap: anywhere; }
+  #link .al.warn { border-left-color: var(--pending); color: #6B4300; }
+  #link .al small { display: block; font-weight: 400; color: var(--muted); }
+  #link .ack { margin-top: .3rem; font: inherit; font-size: .8rem; padding: .1rem .6rem; border: 1px solid currentColor; border-radius: 6px; background: var(--card); color: inherit; }
+  .notif-foot { padding: .6rem 1rem .8rem; border-top: 1px solid var(--rule); font-size: .8rem; color: var(--muted); }
+  #links { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .4rem; }
+  #links span { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--rule); border-radius: 999px; padding: .1rem .6rem; color: var(--ink); }
+  #links span::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--ok); }
+  #links span.down { border-color: var(--alert); color: var(--alert); }
+  #links span.down::before { background: var(--alert); }
 
   [hidden] { display: none !important; }
   /* ---------- Bố cục chính: danh mục full-width + phiếu dạng card nổi ---------- */
-  .layout { width: 100%; padding: 1.1rem clamp(.8rem, 2vw, 1.6rem) 2rem; }
-  .panel { background: var(--card); border-radius: 12px; border: 1px solid var(--rule); }
+  .panel { background: var(--card); border-radius: 12px; border: 1px solid var(--rule); overflow: hidden; }
 
   .toolbar { display: flex; gap: .8rem; padding: .9rem 1rem; border-bottom: 1px solid var(--rule); flex-wrap: wrap; align-items: center; }
-  .seg { display: inline-flex; background: var(--paper); border-radius: 9px; padding: 3px; }
-  .seg button { border: 0; background: transparent; padding: .45rem 1rem; border-radius: 7px; font-weight: 600; color: var(--muted); }
-  .seg button[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
-  .seg button:disabled { cursor: not-allowed; opacity: .6; }
   #search { flex: 1; min-width: 220px; font: inherit; padding: .5rem .8rem; border: 1px solid var(--rule); border-radius: 9px; background: #fff; }
   #open-ticket {
     border: 1px solid var(--c); background: #fff; color: var(--c); border-radius: 9px;
@@ -138,43 +179,89 @@
   #add-more:hover { border-color: var(--c); color: var(--c); }
   #toast { min-height: 1.2rem; font-size: .9rem; color: var(--ok); }
   #toast.err { color: var(--alert); }
-  .demo { border-top: 1px dashed var(--rule); padding: .7rem 1rem; font-size: .85rem; color: var(--muted); }
+  .demo { border-top: 1px dashed var(--rule); padding: .7rem .75rem 0; font-size: .85rem; color: var(--muted); }
   .demo summary { cursor: pointer; }
   #bulk { margin-top: .5rem; border: 1px solid var(--rule); background: #fff; border-radius: 8px; padding: .4rem .8rem; font-weight: 600; color: var(--ink); }
-  #selftest { display: none; margin: .5rem 1rem; padding: .4rem .7rem; border-radius: 8px; font-size: .85rem; font-weight: 600; }
+  #selftest { display: none; padding: .4rem .7rem; border-radius: 8px; font-size: .82rem; font-weight: 600; }
   /* ---------- Điều chuyển (vòng 10): phiếu cần xuất, sắp đến ---------- */
-  #transfers { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--rule); }
-  #transfers:empty { display: none; }
+  #transfers { list-style: none; margin: 0; padding: 0; }
   #transfers li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; padding: .55rem 1rem; border-bottom: 1px solid var(--rule);
                   background: var(--pending-bg); color: var(--ink); font-size: .9rem; }
   #transfers li:last-child { border-bottom: 0; }
   #transfers li.wait { background: #FAFBFC; color: var(--muted); }
+  #transfers li.empty { background: none; color: var(--muted); justify-content: center; padding: 1.5rem 1rem; }
   #transfers li span { flex: 1 1 14rem; min-width: 0; }
   #transfers button { border: 0; border-radius: 8px; padding: .4rem .9rem; font-weight: 700; background: var(--c); color: #fff; white-space: nowrap; }
   #transfers button:disabled { opacity: .45; cursor: not-allowed; }
 
   @media (max-width: 900px) {
-    .layout { padding: 1rem; }
-    header, #link { padding-left: 1rem; padding-right: 1rem; }
+    /* minmax(0, 1fr): bảng rộng cuộn trong khung, không kéo cả trang tràn ngang */
+    body { grid-template-columns: minmax(0, 1fr); }
+    body > aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); padding: 1rem; gap: .7rem; }
+    nav, nav .seg { flex-direction: row; flex-wrap: wrap; gap: 4px; }
+    .nav-sep { display: none; }
+    .top-right { width: 100%; justify-content: space-between; }   /* chuông sát lề phải: khung thả xuống không tràn mép trái */
+    .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+    .kpi { padding: .55rem .7rem; } .kpi span { font-size: .75rem; } .kpi b { font-size: 1.3rem; }
     .actions { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body>
-<header>
-  <div class="who"><h1 id="title">Đang tải…</h1><span class="role">Quầy</span><span class="role" id="catver"></span></div>
-  <div id="links" aria-label="Độ trễ tới các bản sao trung tâm"></div>
-</header>
-<div id="link" role="status">Đang kiểm tra kết nối tới trung tâm…</div>
+<aside>
+  <div class="brand"><small>MiniGo · Quầy</small><h1 id="title">Đang tải…</h1><span id="catver"></span></div>
+  <nav aria-label="Màn hình">
+    <div class="seg" role="radiogroup" aria-label="Loại phiếu">
+      <button type="button" role="radio" data-mode="sale" aria-checked="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L21 8H6"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>Bán hàng</button>
+      <button type="button" role="radio" data-mode="receipt" aria-checked="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10"/></svg>Nhập hàng</button>
+    </div>
+    <span class="nav-sep" aria-hidden="true">Giữa các chi nhánh</span>
+    <button type="button" id="nav-transfer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>Chuyển hàng<span id="tr-count" hidden></span></button>
+  </nav>
+  <div class="side-foot">
+    <details class="demo">
+      <summary>Công cụ demo</summary>
+      <button id="bulk" type="button">Bán 20 đơn ngẫu nhiên</button>
+    </details>
+    <div id="selftest" role="status"></div>
+  </div>
+</aside>
 
-<div class="layout">
-  <section class="panel">
-    <ul id="transfers" aria-label="Phiếu điều chuyển" aria-live="polite"></ul>
-    <div class="toolbar">
-      <div class="seg" role="radiogroup" aria-label="Loại phiếu">
-        <button type="button" role="radio" data-mode="sale" aria-checked="true">Bán hàng</button>
-        <button type="button" role="radio" data-mode="receipt" aria-checked="false">Nhập hàng</button>
+<main>
+  <div class="topbar">
+    <div class="page-head"><h2 id="page-title">Bán hàng</h2><p id="page-hint">Quét mã hoặc bấm vào mặt hàng để thêm vào phiếu.</p></div>
+    <div class="top-right">
+      <span id="sync" role="status">Đang kiểm tra kết nối…</span>
+      <div class="notif-wrap">
+        <button type="button" id="bell" aria-haspopup="true" aria-expanded="false" aria-controls="notif" aria-label="Thông báo" title="Thông báo">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+          <span id="bell-count" hidden></span>
+        </button>
+        <div id="notif" hidden>
+          <div class="notif-head"><b id="notif-title">Thông báo</b></div>
+          <div id="link"><p>Đang kiểm tra kết nối tới trung tâm…</p></div>
+          <div class="notif-foot">Kết nối tới trung tâm (độ trễ)<div id="links" aria-label="Độ trễ tới các bản sao trung tâm"></div></div>
+        </div>
       </div>
+    </div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><span>Mặt hàng đang bán</span><b id="kpi-items">–</b></div>
+    <div class="kpi" id="kpi-low-card"><span>Sắp hết hàng (dưới ngưỡng)</span><b id="kpi-low">–</b></div>
+    <div class="kpi" id="kpi-tr-card"><span>Phiếu chuyển hàng cần làm</span><b id="kpi-tr">0</b></div>
+  </div>
+
+  <section class="panel" id="transfers-card" hidden>
+    <div class="card-head">Chuyển hàng giữa chi nhánh</div>
+    <ul id="transfers" aria-label="Phiếu điều chuyển" aria-live="polite"></ul>
+  </section>
+
+  <section class="panel" id="products-card">
+    <div class="toolbar">
       <input id="search" type="search" autocomplete="off" placeholder="Quét hoặc gõ mã / tên hàng, Enter để thêm vào phiếu"
              aria-label="Tìm mặt hàng">
       <button type="button" id="open-ticket">Phiếu bán (0)</button>
@@ -187,13 +274,8 @@
       </table>
     </div>
     <div class="pager" id="pager-products" hidden></div>
-    <details class="demo">
-      <summary>Công cụ demo</summary>
-      <button id="bulk" type="button">Bán 20 đơn ngẫu nhiên</button>
-    </details>
-    <div id="selftest" role="status"></div>
   </section>
-</div>
+</main>
 
 <div class="modal" id="ticket-modal" hidden role="dialog" aria-modal="true" aria-labelledby="ticket-title">
   <aside class="panel ticket">
@@ -323,12 +405,20 @@ const TRANSFER_ERR = {
   product_not_found: "Mã hàng chưa có trong danh mục chi nhánh; chờ danh mục cập nhật rồi nhận.",
   branch_recovering: "Chi nhánh đang phục hồi (áp ghi hộ); thử lại sau vài giây.",
 };
-let transfers = [];
+let transfers = [], viewTransfer = false;   // viewTransfer: đang mở màn Chuyển hàng (thanh bên)
 function renderTransfers() {
   const rows = transfers.map((t) => ({ t, a: transferActions(t, BRANCH) })).filter((x) => x.a);
+  const todo = rows.filter((x) => x.a.action).length;   // phiếu quầy phải bấm Xuất/Nhận
+  document.getElementById("transfers-card").hidden = !rows.length && !viewTransfer;
+  const cnt = document.getElementById("tr-count");
+  cnt.hidden = !todo; cnt.textContent = todo;
+  document.getElementById("kpi-tr").textContent = todo;
+  document.getElementById("kpi-tr-card").className = todo ? "kpi warn" : "kpi";
   document.getElementById("transfers").innerHTML = rows.map(({ t, a }) => `<li class="${a.action ? "" : "wait"}">
     <span><b>Điều chuyển</b> · ${esc(a.text)} <small>(phiếu ${esc(t.transfer_id.slice(0, 8))})</small></span>
-    ${a.action ? `<button type="button" data-${a.action}="${esc(t.transfer_id)}" ${currentMode() === "local" ? "" : "disabled"}>${a.action === "ship" ? "Xuất" : "Nhận"}</button>` : ""}</li>`).join("");
+    ${a.action ? `<button type="button" data-${a.action}="${esc(t.transfer_id)}" ${currentMode() === "local" ? "" : "disabled"}>${a.action === "ship" ? "Xuất" : "Nhận"}</button>` : ""}</li>`).join("")
+    || `<li class="empty">${currentMode() === "local" ? "Chưa có phiếu chuyển hàng nào cho chi nhánh này. Trụ sở tạo phiếu thì phiếu sẽ hiện ở đây."
+        : "Chưa đọc được phiếu chuyển hàng: chi nhánh đang mất kết nối."}</li>`;
 }
 document.getElementById("transfers").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button[data-ship], button[data-receive]");
@@ -503,18 +593,29 @@ function ackRejected(store, rids) {
   return s;
 }
 
+// Cảnh báo nằm trong khung thả xuống của nút chuông; đầu trang chỉ còn nhãn #sync viết bằng lời thường
+let alertHtml = "";
 function renderAlerts(list, st) {
-  const el = document.getElementById("link");
-  if (!list.length) {
-    const n = st?.outbox_backlog ?? 0;
-    el.className = n ? "busy" : "";
-    el.innerHTML = !st ? "Đang kiểm tra kết nối tới trung tâm…" : n ? `Đang gửi <b>${n}</b> sự kiện lên trung tâm.` : "Mọi lượt bán đã gửi lên trung tâm.";
-    return;
-  }
-  el.className = list.some((a) => a.s === "bad") ? "down" : "busy";
-  el.innerHTML = list.map((a) => `<div class="al ${a.s}">${esc(a.text)} <small>từ ${a.approx ? "~" : ""}${clock(a.since)}</small>` +
-    (a.rids ? ` <button type="button" class="ack" data-ack="${esc(a.rids.join(","))}">Đã biết</button>` : "") + `</div>`).join("");
+  const n = st?.outbox_backlog ?? 0, bad = list.some((a) => a.s === "bad");
+  const status = !st && !list.length ? "Đang kiểm tra kết nối…" : n ? `Đang gửi ${n} lượt lên trung tâm` : "Mọi lượt bán đã gửi lên trung tâm";
+  const sync = document.getElementById("sync"), count = document.getElementById("bell-count");
+  sync.className = list.length ? (bad ? "down" : "busy") : n ? "busy" : "";
+  sync.textContent = list.length ? (bad ? "Có sự cố, bấm chuông để xem" : `Có ${list.length} thông báo`) : status;
+  count.hidden = !list.length; count.textContent = list.length; count.className = bad ? "bad" : "";
+  const label = list.length ? `Có ${list.length} thông báo` : "Không có thông báo";
+  bell.setAttribute("aria-label", `Thông báo: ${label}`); bell.title = label;
+  document.getElementById("notif-title").textContent = label;
+  const html = list.length ? list.map((a) => `<div class="al ${a.s}">${esc(a.text)}<small>từ ${a.approx ? "~" : ""}${clock(a.since)}</small>` +
+    (a.rids ? `<button type="button" class="ack" data-ack="${esc(a.rids.join(","))}">Đã biết</button>` : "") + `</div>`).join("")
+    : `<p>Mọi thứ hoạt động bình thường. ${esc(status)}.</p>`;
+  if (html !== alertHtml) document.getElementById("link").innerHTML = alertHtml = html;   // không đổi thì không vẽ lại (giữ vị trí cuộn)
 }
+// Bấm chuông để mở/đóng; bấm ra ngoài hoặc Esc thì đóng. composedPath: nút "Đã biết" vẽ lại khung rồi vẫn tính là bấm bên trong
+const bell = document.getElementById("bell"), notif = document.getElementById("notif"), notifWrap = document.querySelector(".notif-wrap");
+const setNotif = (open) => { notif.hidden = !open; bell.setAttribute("aria-expanded", open); };
+bell.addEventListener("click", () => setNotif(notif.hidden));
+document.addEventListener("click", (ev) => { if (!notif.hidden && !ev.composedPath().includes(notifWrap)) setNotif(false); });
+addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !notif.hidden) { setNotif(false); bell.focus(); } });
 document.getElementById("link").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-ack]");
   if (!b) return;
@@ -565,6 +666,10 @@ function match(p, q) {
 const PAGE_SIZE = 10;
 let productPage = 1;
 function renderProducts() {
+  const low = products.filter((p) => p.qty_on_hand < p.reorder_point).length;
+  document.getElementById("kpi-items").textContent = products.filter(canSell).length;
+  document.getElementById("kpi-low").textContent = low;
+  document.getElementById("kpi-low-card").className = low ? "kpi alert" : "kpi";
   const q = document.getElementById("search").value.trim();
   const rows = products.filter((p) => match(p, q));
   const total = rows.length, pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -623,9 +728,18 @@ document.getElementById("search").addEventListener("keydown", (ev) => {
 // ---------------------------------------------------------------------------
 // Phiếu
 // ---------------------------------------------------------------------------
+function renderHead() {
+  document.body.classList.toggle("view-transfer", viewTransfer);
+  document.getElementById("page-title").textContent = viewTransfer ? "Chuyển hàng" : mode === "sale" ? "Bán hàng" : "Nhập hàng";
+  document.getElementById("page-hint").textContent = viewTransfer ? "Bấm Xuất khi giao hàng cho chi nhánh khác, bấm Nhận khi hàng đã tới quầy."
+    : mode === "sale" ? "Quét mã hoặc bấm vào mặt hàng để thêm vào phiếu bán." : "Hàng mới về: chọn mặt hàng, nhập số lượng rồi bấm Nhập kho.";
+}
+document.getElementById("nav-transfer").addEventListener("click", () => { viewTransfer = true; renderHead(); renderTransfers(); });
+
 function renderCart() {
   const sale = mode === "sale";
   document.getElementById("ticket-title").textContent = sale ? "Phiếu bán" : "Phiếu nhập";
+  renderHead();
   document.getElementById("submit").textContent = sale ? "Thanh toán" : "Nhập kho";
   const el = document.getElementById("lines");
   el.innerHTML = cart.length ? cart.map((l, i) => {
@@ -686,7 +800,7 @@ lines.addEventListener("change", (ev) => {
 document.querySelector(".seg").addEventListener("click", (ev) => {
   const b = ev.target.closest("button[data-mode]");
   if (!b || b.disabled) return;
-  mode = b.dataset.mode; toast(""); renderCart(); renderProducts();
+  mode = b.dataset.mode; viewTransfer = false; toast(""); renderCart(); renderProducts(); renderTransfers();
 });
 document.getElementById("clear").addEventListener("click", () => { cart = cart.filter((l) => l.uncertain); toast(""); renderCart(); });
 
@@ -733,7 +847,7 @@ const clock = (ts) => new Date(ts).toLocaleTimeString("vi-VN", { hour12: false }
 // Dải #link do renderAlerts vẽ (vòng 6b); ở đây chỉ còn chip độ trễ tới từng bản sao, đo bằng heartbeat
 function renderLink(s) {
   document.getElementById("link").title = s.relay?.failing_since ? s.relay.last_error || "" : "";
-  document.getElementById("catver").textContent = s.catalog ? `· Danh mục phiên bản ${s.catalog.version}` : "";
+  document.getElementById("catver").textContent = s.catalog ? `Danh mục phiên bản ${s.catalog.version}` : "";
   document.getElementById("links").innerHTML = s.links.map((l) => l.ok
     ? `<span>Bản sao máy ${esc(l.name)}: <b>${l.rtt_ms} ms</b></span>`
     : `<span class="down">Bản sao máy ${esc(l.name)}: <b>mất liên lạc</b></span>`).join("");

@@ -3,7 +3,9 @@
 HTML + JS thuần, mỗi màn hình một file, không framework, không bước build. FastAPI phục vụ trực tiếp (file nằm
 trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
 
-- `pos.html`: màn hình quầy, do `branch_api` phục vụ; chi nhánh chết thì nginx trả chính file này cho `/cnX/`
+- `pos.html`: màn hình quầy, do `branch_api` phục vụ. Bố cục thanh bên như dashboard: tên chi nhánh, menu Bán hàng / Nhập hàng
+  (`.seg`, `data-mode`), Chuyển hàng, Công cụ demo; phần chính có tiêu đề theo chế độ, ba ô số liệu (`#kpi-items`, `#kpi-low`,
+  `#kpi-tr`), bảng hàng; chi nhánh chết thì nginx trả chính file này cho `/cnX/`
   (`@pos_page`, vòng 6, file mount vào nginx nên sửa xong không cần build lại cho đường này). Gọi API bằng đường dẫn
   TƯƠNG ĐỐI (`api/inventory`, không có `/` đầu), vì nginx mở trang này dưới tiền tố `/cn2/`. Dạng phiếu: chế độ Bán hàng / Nhập hàng, ô tìm (gõ mã rồi
   Enter như máy quét), phiếu với số lượng 1–1000 (đúng giới hạn `StockChange`). Thanh toán gửi từng dòng một
@@ -11,7 +13,11 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   `db_unavailable` lúc chuyển primary) thì giữ mã và khoá dòng để gửi lại không trừ hai lần (PT-08), server từ chối
   (4xx) thì bỏ mã (`settle`). Giữ: dải trạng thái gửi (từ vòng 6b là danh sách cảnh báo), chip RTT, câu "Xử lý tại chỗ trong
   … ms", nút "Bán 20 đơn ngẫu nhiên" (mục Công cụ demo), vì kịch bản K1–K9 dùng. Tự kiểm: `?selftest=1`.
-- `dashboard.html`: dashboard trụ sở, do `replica_api` phục vụ. Thanh bên (menu, bản sao trả lời, đồng bộ tóm tắt,
+- `dashboard.html`: dashboard trụ sở, do `replica_api` phục vụ. Người dùng là quản lý chuỗi, không phải kỹ thuật viên:
+  chữ ở các tab nghiệp vụ và cảnh báo Tổng quan viết bằng từ thường (máy chủ trụ sở, giao dịch, bảng giá, bán hộ…),
+  không dùng tên công nghệ (Redpanda, sink, gossip, outbox, heartbeat…); thuật ngữ chỉ còn ở tab Kỹ thuật (`#he-thong`)
+  và tooltip ở góc phải trên. Tên tab hiển thị: Tổng quan, Tồn kho, Chuyển hàng, Mặt hàng & giá,
+  Lịch sử bán, nhập, Kỹ thuật (hash giữ nguyên). Góc phải trên `.topbar`: chấm `#side-sync` (số liệu chi nhánh) và vệt chữ máy chủ đã trả lời `#served`, chi tiết máy chủ, đường truy cập (`gateText`) nằm ở tooltip. Thanh bên (menu,
   selftest) và bốn tab `#tong-quan` (ô số liệu, bảng chi nhánh, cần đặt thêm hàng), `#ton-kho` (tìm, lọc dưới
   ngưỡng), `#su-kien` (danh sách, truy vết), `#he-thong` (đồng bộ của bản sao đang trả lời, sơ đồ, bảng kỹ thuật
   chi nhánh, bảng bản sao). Tab đang mở nằm trong `location.hash`; `docs/demo.md` mục 5 dùng các tên này. Tab ẩn bằng
@@ -24,7 +30,7 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
 - Cổng vào (vòng 5): nginx chạy ở mọi node. Mở qua nginx thì trang đọc `/lb/gateways.json` một lần; cổng đang dùng
   không trả lời thì gọi cổng kế tiếp (`gateList`, `nextGate`; khác origin, nginx bật CORS), không tự quay về. Dashboard:
   mọi lời gọi đi qua `getJSON` → `url()` (còn ở cổng đầu thì URL giữ nguyên), `api/overview` chờ tối đa 4 giây,
-  chuyển cổng khi lỗi mạng, quá giờ hay 502–504; thanh bên ô "Cổng vào". POS: mọi lời gọi qua `call()` (chờ 4 giây;
+  chuyển cổng khi lỗi mạng, quá giờ hay 502–504; tooltip vệt máy chủ ghi đường truy cập. POS: mọi lời gọi qua `call()` (chờ 4 giây;
   lỗi mạng hay quá giờ thì dò `/lb/gateways.json` của cổng đó trước, vòng 8: dò được là chi nhánh chậm, không chuyển,
   lỗi tính vào `fails`, P-04 ghi "cổng vào vẫn sống"; dò lỗi mới chuyển, `switchGate`), URL = `apiUrl(cổng, posPrefix(pathname), "api/sale")`; mở thẳng chi nhánh
   thì không có tiền tố, như cũ. Lượt bán lỗi giữa chừng giữ `request_id` (PT-08), không tự gửi lại POST.
@@ -35,12 +41,12 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   Thanh toán). Bản sao: thứ tự `/lb/replicas.json`, giữ nguyên tới khi lỗi mạng hoặc 5xx (`nextGate`). Số chi nhánh lấy
   từ `/cnX/` khi `api/info` không trả lời (`branchFromPrefix`). `settle` giữ `request_id` cả khi gặp `branch_recovering`,
   `branch_not_offline`, 502–504. Lượt ghi hộ bị từ chối, phục hồi chưa đủ: cảnh báo P-08, P-07 (vòng 6b).
-  Dashboard: `branchState` ghi "Đang phục hồi (áp ghi hộ)" khi `recovering`; bảng chi nhánh thêm cột "Ghi hộ" (chờ, đã
-  áp, từ chối, `handoffTotals` cộng `digest.handoff` qua các bản sao); phục hồi, ghi hộ chờ áp, bị từ chối là cảnh báo
+  Dashboard: `branchState` ghi "Đang phục hồi (cập nhật đơn bán hộ)" khi `recovering`; bảng chi nhánh thêm cột "Bán hộ khi
+  mất mạng" (chờ, xong, bị từ chối, `handoffTotals` cộng `digest.handoff` qua các bản sao); phục hồi, ghi hộ chờ áp, bị từ chối là cảnh báo
   D-12..D-15 (vòng 6b, dưới).
 - Trạng thái chi nhánh theo kết luận đa số `verdict` (PT-13) ở bảng chi nhánh, ô "Chi nhánh hoạt động", cảnh báo;
-  bảng kỹ thuật chi nhánh (tab Hệ thống) có thêm góc nhìn từng bản sao (`views`) và kết luận. SUSPECT ghi "Nghi ngờ,
-  chưa đủ đa số". `alive` (góc nhìn riêng của bản sao đang trả lời) vẫn dùng cho nhãn "số cũ" và sơ đồ.
+  bảng kỹ thuật chi nhánh (tab Hệ thống) có thêm góc nhìn từng bản sao (`views`) và kết luận. SUSPECT ghi "Kết nối chập chờn".
+  `alive` (góc nhìn riêng của bản sao đang trả lời) vẫn dùng cho nhãn "số cũ" và sơ đồ.
 - Logic thuần (`compareViews`, `relayEdge`, `sinkEdge`, `brokerState`, `gossipEdge`, `branchState`, `alertsFrom`,
   `sortAlerts`, `trackAlerts`, `gateList`, `nextGate`, `handoffTotals`, `handoffText`; POS `settle`, `match`, `posPrefix`,
   `apiUrl`, `gateList`, `nextGate`, `switchGate`, `posMode`, `branchFromPrefix`, `posAlerts`, `loadAcked`, `ackRejected`; vòng 9:
@@ -53,9 +59,10 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
 - Cảnh báo (vòng 6b, danh mục D-01..D-26, P-01..P-12 ở `docs/demo.md` mục 5): dashboard `alertsFrom(input, now)` tính
   cảnh báo gốc từ overview, digest mọi bản sao, `/cn<N>/api/status`, dò cổng; mỗi sự cố một id cố định, hệ quả (`parent`)
   gộp vào "kéo theo"; `trackAlerts(state, alerts, now)` chống nháy (`ALERT_CONFIRM`), mốc "từ" (server, hoặc "~" trang
-  thấy), `hold`/`ttl`, nhật ký sự cố (`localStorage` `minigo.incidents`, thẻ "Nhật ký sự cố" ở tab Hệ thống). Dải
-  `#sys-alert` ở Tổng quan; D-19 ở `#conn-error`, D-20 ở `#mono`. Dò cổng `probeGates` mỗi `GATE_PROBE_S` giây
-  (`GET <cổng>/lb/gateways.json`). POS: `posAlerts(ctx, now, seen)` vẽ vào `#link` (thay cho `#note` cũ), "Đã biết" cho
+  thấy), `hold`/`ttl`, nhật ký sự cố (`localStorage` `minigo.incidents`, thẻ "Nhật ký sự cố" ở tab Hệ thống). Danh sách
+  `#sys-alert` nằm trong khung thả xuống của nút chuông `#bell` (góc phải trên, `#bell-count` đỏ khi có lỗi nặng, `setNotif`); nút × ẩn từng thông báo, "Ẩn tất cả", "Hiện lại" (`visibleAlerts`, khoá `alertKey` = id + `start` của dòng nhật ký do `trackAlerts` trả, `localStorage` `minigo.dismissed`, bỏ sau 1 ngày): sự cố mới hoặc nặng lên thì hiện lại; D-19 ở `#conn-error`, D-20 ở `#mono`. Lúc D-19 (`connSince`) `refresh` dừng sớm: giữ nguyên màn hình, cảnh báo đang có, chỉ thêm D-19 (có thể chính máy đang xem mất mạng: không báo giả cổng, bản sao); chấm `#side-sync` xám; kết nối lại thì xoá `gateDown`, dò lại. Dò cổng `probeGates` mỗi `GATE_PROBE_S` giây
+  (`GET <cổng>/lb/gateways.json`). POS: `posAlerts(ctx, now, seen)` vẽ vào `#link` trong khung thả xuống của nút chuông
+  `#bell` (cùng chip RTT `#links`; đầu trang chỉ còn nhãn `#sync` viết bằng lời thường, người dùng là thu ngân), "Đã biết" cho
   lượt ghi hộ bị từ chối (`loadAcked`, `ackRejected`, `localStorage` `minigo.rejectedAck`). Thêm cảnh báo: thêm dòng danh
   mục, thêm `check` trong selftest, không gọi mạng trong hàm thuần. Vòng 7: D-21 (`standby:<N>`), P-11 (`standby`) từ
   `status.db`: primary không có standby `streaming`; vàng khi async, đỏ khi sync (lượt bán treo). Vòng 8: D-22 (`deadletter`)
@@ -67,8 +74,8 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   "giá × số lượng", "Tổng tiền" (`ticketTotal`, tiền là số nguyên, `money`), thông báo sau thanh toán theo `unit_price`
   server trả, "Danh mục phiên bản N" ở đầu trang (`#catver`), cảnh báo P-12 (gộp vào P-01 khi relay cũng lỗi). Dashboard:
   tab `#danh-muc` (form thêm/sửa, bảng danh mục, nút Sửa / Ngừng bán / Bán lại; `PUT api/catalog/{id}` qua `putJSON`,
-  cùng cơ chế cổng `url()`; `parseMoney` nhận "15.000"); ô `#kpi-revenue` "Doanh thu hôm nay" ghi "theo dữ liệu bản sao X
-  đã nhận" (`revenueTotal`); bảng chi nhánh thêm cột Doanh thu hôm nay, Danh mục ("v2 (cũ)"); phiên bản mới nhất
+  cùng cơ chế cổng `url()`; `parseMoney` nhận "15.000"); ô `#kpi-revenue` "Doanh thu hôm nay" ghi "n lượt bán trên toàn chuỗi"
+  (`revenueTotal`); bảng chi nhánh thêm cột Doanh thu hôm nay, Bảng giá ("bản 2 (chưa cập nhật)"); phiên bản mới nhất
   `latestCatalog` (bản sao đang trả lời và mọi digest), chi nhánh cũ `catalogLag`; cảnh báo D-23 (gộp vào `branch:N`),
   D-24 (gộp vào `sink-lost:X`). Tồn kho gắn nhãn "Ngừng bán".
 - `routers/*.py` trả trang với `Cache-Control: no-cache`: build lại image là trình duyệt thấy giao diện mới.
@@ -78,7 +85,8 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   hàng (`suggestTransfers`: nguồn thừa nhiều nhất, giữ lại gấp đôi ngưỡng; bỏ chỗ đã có phiếu đang mở), bấm thì điền form
   và mở tab; tab Tồn kho cột "Đang đi đường" (`in_transit`), "Toàn chuỗi" gồm hàng đang đi đường; ô `#kpi-total` ghi "gồm n
   đang đi đường"; chữ trạng thái `transferText`; cảnh báo D-25 (`transfer-stuck:<id>`, `TRANSFER_STUCK_S` 60, gộp vào
-  `branch:<CN đích>`), D-26 (`transfer-expired:<id>`, ttl 5 phút). POS: dải `#transfers` đầu cột trái (`transferActions`:
+  `branch:<CN đích>`), D-26 (`transfer-expired:<id>`, ttl 5 phút). POS: thẻ `#transfers-card` trên bảng hàng (ẩn khi không có phiếu), và màn Chuyển hàng riêng (`#nav-transfer`, `viewTransfer`,
+  lớp `body.view-transfer` ẩn bảng hàng, luôn hiện thẻ kèm dòng trống); số phiếu cần bấm ở `#tr-count` (thanh bên) và ô `#kpi-tr` (`transferActions`:
   CN nguồn nút Xuất khi phiếu chờ xuất, CN đích nút Nhận khi đã biết phiếu đã xuất), đọc `api/transfer` sau khi
   inventory, status trả lời (lỗi thì giữ danh sách cũ, không tính là chi nhánh lỗi), chi nhánh không trả lời thì ẩn; nút
   khoá khi không ở chế độ `local`. Xuất/Nhận lũy đẳng theo phiếu: lỗi mạng thì bấm lại an toàn.

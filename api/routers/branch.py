@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 
 from common.config import BRANCH_ID, BRANCH_NAME, REPLICAS, STUCK_AFTER_S
 from common.db import pool
-from common.models import StockChange
+from common.models import StockChange, StockRequestCreate
 from services import branch
 from workers import catalog
 from workers.heartbeat import links
@@ -133,3 +133,21 @@ def receive(transfer_id: str):
     """CN đích nhận hàng (PT-16)."""
     branch.require_online()
     return branch.receive_transfer(transfer_id)
+
+
+@router.post("/api/transfer/{transfer_id}/reject")
+def reject(transfer_id: str):
+    """CN nguồn từ chối phiếu chưa xuất (vòng 12, PT-16). Không đổi tồn nên không cần ONLINE."""
+    return branch.reject_transfer(transfer_id)
+
+
+@router.post("/api/stock-request")
+def create_stock_request(req: StockRequestCreate):
+    """Chi nhánh gửi trụ sở yêu cầu thêm hàng (vòng 12): ghi CSDL của mình, relay đưa lên topic."""
+    return branch.create_stock_request(req)
+
+
+@router.get("/api/stock-request")
+def stock_requests():
+    """Yêu cầu thêm hàng của chi nhánh này kèm phiếu đáp ứng. Chỉ đọc."""
+    return branch.list_stock_requests()

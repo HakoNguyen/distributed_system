@@ -773,6 +773,7 @@
     #inv td.name,
     #cat-table td.name,
     #tr-table td.name,
+    #req-table td.name,
     #lowstock td.name {
       white-space: normal;
     }
@@ -1025,6 +1026,7 @@
     #cat-form button:focus-visible,
     #tr-form :focus-visible,
     #tr-table button:focus-visible,
+    #req-table button:focus-visible,
     #lowstock button:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 1px;
@@ -1034,6 +1036,7 @@
     #cat-table button,
     #tr-form button,
     #tr-table button,
+    #req-table button,
     #lowstock button {
       font: inherit;
       font-size: .85rem;
@@ -1045,6 +1048,14 @@
       cursor: pointer;
     }
 
+    #req-table td:last-child {
+      white-space: nowrap;
+    }
+
+    #req-table button + button {
+      margin-left: .3rem;
+    }
+
     #lowstock button {
       margin-top: .3rem;
       padding: .2rem .6rem;
@@ -1054,6 +1065,7 @@
 
     #cat-table button:hover,
     #tr-table button:hover,
+    #req-table button:hover,
     #lowstock button:hover {
       border-color: var(--accent);
       color: var(--accent);
@@ -1090,12 +1102,24 @@
       min-height: 1.2rem;
     }
 
+    #req-msg {
+      margin: 0;
+      padding: 0 1.1rem .8rem;
+      font-size: .9rem;
+    }
+
+    #req-msg:empty {
+      display: none;
+    }
+
+    #req-msg.ok,
     #cat-msg.ok,
     #tr-msg.ok {
       color: var(--ok);
     }
 
     #cat-msg.err,
+    #req-msg.err,
     #tr-msg.err {
       color: var(--alert);
     }
@@ -1807,6 +1831,16 @@
       <div class="page-head">
         <h1>Chuyển hàng giữa chi nhánh</h1><span></span>
       </div>
+      <div class="card" id="req-card">
+        <div class="card-head">
+          <h2>Chi nhánh yêu cầu hàng</h2><span id="req-count"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="req-table"></table>
+        </div>
+        <div class="pager" id="pager-req" hidden></div>
+        <p id="req-msg" role="status"></p>
+      </div>
       <div class="card">
         <div class="card-head">
           <h2>Tạo phiếu chuyển hàng</h2><span></span>
@@ -2091,7 +2125,29 @@
       if (t.status === "REQUESTED") return { s: "warn", text: `Chờ CN${t.from_branch} xuất` + (t.cancel_requested ? " · đã yêu cầu huỷ" : "") };
       if (t.status === "SHIPPED") return { s: "warn", text: `Đang đi đường, chờ CN${t.to_branch} nhận` };
       if (t.status === "RECEIVED") return { s: "ok", text: `CN${t.to_branch} đã nhận` };
-      return { s: "", text: t.reason === "expired" ? `Quá hạn, CN${t.from_branch} tự huỷ (chưa xuất)` : "Đã huỷ (chưa xuất)" };
+      return {
+        s: "", text: t.reason === "expired" ? `Quá hạn, CN${t.from_branch} tự huỷ (chưa xuất)`
+          : t.reason === "rejected" ? `CN${t.from_branch} từ chối (chưa xuất)` : "Đã huỷ (chưa xuất)"
+      };
+    }
+    // Yêu cầu thêm hàng của chi nhánh (vòng 12): tình trạng ghép từ các phiếu đáp ứng; wait = trụ sở cần xử lý
+    function requestState(r) {
+      const tr = r.transfers || [];
+      const open = tr.find((t) => t.status === "REQUESTED" || t.status === "SHIPPED");
+      const got = tr.filter((t) => t.status === "RECEIVED").reduce((s, t) => s + t.qty, 0);
+      if (r.status === "DECLINED") return { s: "", wait: false, text: "Đã báo không đủ hàng" };
+      if (open) return { s: "", wait: false, text: `Đang chuyển ${open.qty} từ CN${open.from_branch}` + (open.status === "SHIPPED" ? " (đã xuất)" : "") };
+      if (got) return { s: "ok", wait: false, text: `Đã nhận ${got}/${r.qty}` };
+      const last = tr.at(-1);
+      const why = !last ? "" : last.reason === "rejected" ? ` · CN${last.from_branch} từ chối`
+        : last.reason === "expired" ? ` · CN${last.from_branch} quá hạn chưa xuất` : " · phiếu trước đã huỷ";
+      return { s: "warn", wait: true, text: "Chờ trụ sở xử lý" + why };
+    }
+    // Chi nhánh gửi gợi ý cho yêu cầu: nơi còn nhiều mã đó nhất, trừ chính chi nhánh yêu cầu
+    function requestSource(r, inventory = []) {
+      const p = inventory.find((x) => x.product_id === r.product_id);
+      const best = Object.entries(p?.by_branch || {}).filter(([b]) => Number(b) !== r.branch_id).sort((a, b) => b[1].qty - a[1].qty)[0];
+      return best ? Number(best[0]) : null;
     }
     const dur = (s) => (s < 60 ? `${s} giây` : `${Math.floor(s / 60)} phút`);
     const shortId = (id) => id.slice(0, 8);
@@ -2606,7 +2662,8 @@
       }
       const open = trData.filter((t) => t.status === "REQUESTED" || t.status === "SHIPPED");
       const stuck = trData.filter((t) => t.status === "SHIPPED" && t.age_s >= TRANSFER_STUCK_S);
-      setDot("dieu-chuyen", stuck.length ? "warn" : "ok");
+      const waiting = renderRequests(view.stock_requests || []);
+      setDot("dieu-chuyen", stuck.length || waiting ? "warn" : "ok");
       document.getElementById("tr-count").textContent = `${open.length} phiếu đang xử lý · ${trData.length} phiếu gần nhất`;
       const { items: pageRows } = paginate("tr", trData, "pager-tr");
       document.getElementById("tr-table").innerHTML = trData.length
@@ -2649,14 +2706,18 @@
       const n = (id) => Number(document.getElementById(id).value);
       const body = { from_branch: n("tr-from"), to_branch: n("tr-to"), product_id: n("tr-product"), qty: n("tr-qty"), expire_s: n("tr-expire") };
       if (body.from_branch === body.to_branch) return trMsg("Chi nhánh gửi và chi nhánh nhận phải khác nhau.", false);
+      // Phiếu cho yêu cầu của chi nhánh: chỉ gắn khi vẫn đúng chi nhánh nhận và mặt hàng của yêu cầu
+      if (trRequest?.to === body.to_branch && trRequest.product_id === body.product_id) body.stock_request_id = trRequest.id;
       const id = newTransferId();
       try {
         await putJSON(`api/transfer/${id}`, body);
+        trRequest = null;
         trMsg(`Đã tạo phiếu ${shortId(id)}. CN${body.from_branch} sẽ thấy phiếu cần xuất trong vài giây; ` +
           `nếu chưa xuất trong ${dur(body.expire_s)} thì phiếu tự huỷ.`, true);
       } catch (e) {
         trMsg(e.status === 422 ? "Thông tin chưa đúng: số lượng từ 1 đến 1000, hạn từ 10 đến 86400 giây, hai chi nhánh khác nhau."
           : e.status === 404 ? "Không tìm thấy mặt hàng này trong danh sách."
+            : e.data?.detail?.error === "stock_request_mismatch" ? "Yêu cầu của chi nhánh chưa về tới máy chủ trụ sở này; thử lại sau vài giây."
             : e.status === 503 ? "Hệ thống đang gặp sự cố nên chưa tạo được phiếu. Vui lòng thử lại sau ít phút."
               : `Chưa tạo được phiếu (${e.message}).`, false);
       }
@@ -2669,6 +2730,48 @@
         trMsg(`Đã gửi yêu cầu huỷ phiếu ${shortId(id)}. Nếu chi nhánh gửi đã kịp xuất hàng thì phiếu không huỷ được.`, true);
       } catch (e) {
         trMsg(e.status === 409 ? `Phiếu ${shortId(id)} ${e.data?.detail?.status === "SHIPPED" ? "đã xuất hàng nên không huỷ được. Muốn lấy lại hàng thì tạo phiếu chuyển ngược lại" : "đã kết thúc"}.`
+          : e.status === 503 ? "Hệ thống đang gặp sự cố; vui lòng thử lại sau ít phút." : `Chưa gửi được (${e.message}).`, false);
+      }
+    });
+    let reqData = [], trRequest = null;   // trRequest: yêu cầu đang được điền vào form {id, to, product_id}
+    function renderRequests(list) {
+      reqData = list;
+      const rows = list.map((r) => ({ r, st: requestState(r) })).sort((a, b) => b.st.wait - a.st.wait);
+      const waiting = rows.filter((x) => x.st.wait).length;
+      document.getElementById("req-count").textContent = list.length ? `${waiting} yêu cầu chờ xử lý` : "";
+      const { items } = paginate("req", rows, "pager-req");
+      document.getElementById("req-table").innerHTML = list.length
+        ? `<thead><tr><th>Chi nhánh</th><th class="name">Mặt hàng</th><th>Cần</th><th class="name">Tình trạng</th><th>Gửi</th><th></th></tr></thead><tbody>` +
+        items.map(({ r, st }) => `<tr><td>CN${r.branch_id}</td><td class="name">${esc(r.name)}</td><td>${r.qty}</td>
+          <td class="name ${st.s}">${esc(st.text)}</td><td class="muted">${dur(r.age_s)} trước</td>
+          <td>${st.wait ? `<button type="button" data-req-fill="${esc(r.stock_request_id)}">Tạo phiếu</button>
+          <button type="button" data-req-decline="${esc(r.stock_request_id)}">Báo không đủ hàng</button>` : ""}</td></tr>`).join("") + `</tbody>`
+        : `<tbody><tr class="empty-row"><td>Chưa có yêu cầu nào. Chi nhánh thiếu hàng gửi yêu cầu từ màn Chuyển hàng ở quầy.</td></tr></tbody>`;
+      return waiting;
+    }
+    const reqMsg = (text, ok) => { const m = document.getElementById("req-msg"); m.textContent = text; m.className = ok ? "ok" : "err"; };
+    document.getElementById("req-table").addEventListener("click", async (ev) => {
+      const fill = ev.target.closest("button[data-req-fill]")?.dataset.reqFill;
+      const decline = ev.target.closest("button[data-req-decline]")?.dataset.reqDecline;
+      const r = reqData.find((x) => x.stock_request_id === (fill || decline));
+      if (!r) return;
+      if (fill) {
+        const set = (id, v) => { document.getElementById(id).value = v; };
+        const src = requestSource(r, trView?.inventory);
+        if (src) set("tr-from", src);
+        set("tr-to", r.branch_id); fillTrProducts(); set("tr-product", r.product_id); showTrStock(); set("tr-qty", r.qty);
+        trRequest = { id: r.stock_request_id, to: r.branch_id, product_id: r.product_id };
+        trMsg(`Phiếu cho yêu cầu của CN${r.branch_id} (${r.qty} ${r.name}). Đã chọn sẵn chi nhánh còn nhiều hàng nhất; ` +
+          `kiểm tra tồn bên dưới, có thể đổi chi nhánh gửi hoặc giảm số lượng, rồi bấm Tạo phiếu.`, true);
+        document.getElementById("tr-from").focus();
+        return;
+      }
+      try {
+        await sendJSON("POST", `api/stock-request/${encodeURIComponent(r.stock_request_id)}/decline`);
+        reqMsg(`Đã báo CN${r.branch_id}: trụ sở chưa đủ ${r.name} để chuyển, chi nhánh sẽ nhập ngoài hoặc gửi yêu cầu nhỏ hơn.`, true);
+      } catch (e) {
+        const st = e.data?.detail?.status;
+        reqMsg(e.status === 409 ? (st === "IN_PROGRESS" ? "Yêu cầu này đang có phiếu chuyển chưa xong; huỷ phiếu đó trước nếu muốn báo không đủ hàng." : "Yêu cầu này đã được báo không đủ hàng.")
           : e.status === 503 ? "Hệ thống đang gặp sự cố; vui lòng thử lại sau ít phút." : `Chưa gửi được (${e.message}).`, false);
       }
     });
@@ -2947,7 +3050,7 @@
     const CATALOG_STALE_S = 30;       // D-23: chi nhánh dùng danh mục cũ liên tục chừng này (vài giây sau khi đổi là bình thường)
 
     function alertsFrom(inp, now) {
-      const { direct, nodes = [], digests = {}, statuses = {}, gates, connError, lagging = {}, catalogVersion, transfers = [] } = inp;
+      const { direct, nodes = [], digests = {}, statuses = {}, gates, connError, lagging = {}, catalogVersion, transfers = [], stockRequests = [] } = inp;
       const out = [];
       const add = (a) => out.push({ since: null, kids: [], kidIds: [], ...a });
       const t = (ts) => (ts ? Date.parse(ts) : null);
@@ -3128,7 +3231,18 @@
             id: `transfer-expired:${x.transfer_id}`, s: "warn", since: now - x.age_s * 1000, ttl: TRANSFER_EXPIRED_S * 1000,
             text: `${tag} quá hạn, CN${x.from_branch} đã tự huỷ (chưa xuất ${what} cho CN${x.to_branch})`
           });
+        // D-27 (vòng 12): CN nguồn từ chối; trụ sở chọn chi nhánh khác hoặc báo không đủ hàng
+        if (x.status === "CANCELLED" && x.reason === "rejected" && x.age_s <= TRANSFER_EXPIRED_S)
+          add({
+            id: `transfer-rejected:${x.transfer_id}`, s: "warn", since: now - x.age_s * 1000, ttl: TRANSFER_EXPIRED_S * 1000,
+            text: `CN${x.from_branch} từ chối chuyển ${what} cho CN${x.to_branch} (${tag.toLowerCase()})`
+          });
       });
+      // D-28 (vòng 12): yêu cầu thêm hàng đang chờ trụ sở; tự tắt khi đã tạo phiếu hoặc báo không đủ hàng
+      stockRequests.filter((r) => requestState(r).wait).forEach((r) => add({
+        id: `stock-request:${r.stock_request_id}`, s: "warn", since: now - r.age_s * 1000,
+        text: `CN${r.branch_id} cần thêm ${r.qty} ${r.name}: chọn chi nhánh gửi hoặc báo không đủ hàng (tab Chuyển hàng)`
+      }));
       // D-18: cổng vào (dò mỗi GATE_PROBE_S giây, hoặc trang vừa chuyển khỏi cổng đó); mốc do trang thấy
       Object.entries(gates?.down || {}).forEach(([g, at]) => add({
         id: `gate:${g}`, s: "warn", since: at, approx: true,
@@ -3591,7 +3705,7 @@
         direct: !peers, nodes: shown?.nodes ?? [], statuses: peers ? peers.statuses : {},
         digests: peers ? peers.digests : shown ? { [shown.served_by]: shown.digest } : {},
         gates: { list: gates, cur: gi, down: gateDown, lost: gateLost }, connError: connSince, lagging: Object.fromEntries(lagging),
-        catalogVersion: shown?.catalog_version, transfers: shown?.transfers ?? [],
+        catalogVersion: shown?.catalog_version, transfers: shown?.transfers ?? [], stockRequests: shown?.stock_requests ?? [],
       }, now), now);
       renderSysAlert(active, !peers && !!shown);
       renderIncidents();
@@ -4026,6 +4140,29 @@
         return a && a.s === "warn" && a.ttl === 300000 && a.text.includes("tự huỷ") &&
           alertsFrom(inp({ transfers: [tr({ status: "CANCELLED", reason: "cancelled", age_s: 20 })] }), now).length === 0 &&
           alertsFrom(inp({ transfers: [tr({ status: "CANCELLED", reason: "expired", age_s: 400 })] }), now).length === 0;
+      });
+      T("D-27 CN nguồn từ chối: vàng, ttl 5 phút; transferText ghi từ chối", () => {
+        const a = one(alertsFrom(inp({ transfers: [tr({ status: "CANCELLED", reason: "rejected", age_s: 20 })] }), now), "transfer-rejected:abcdef1234");
+        return a && a.ttl === 300000 && a.text.startsWith("CN1 từ chối") &&
+          transferText(tr({ status: "CANCELLED", reason: "rejected" })).text === "CN1 từ chối (chưa xuất)";
+      });
+      T("yêu cầu thêm hàng: tình trạng theo phiếu đáp ứng; D-28 chỉ khi chờ trụ sở", () => {
+        const rq = (o) => ({ stock_request_id: "rq1", branch_id: 2, product_id: 3, name: "Nước", qty: 50, status: "OPEN", age_s: 30, transfers: [], ...o });
+        const t = (status, reason = null, qty = 30) => ({ transfer_id: "t", from_branch: 1, qty, status, reason });
+        const st = (o) => requestState(rq(o));
+        const a = one(alertsFrom(inp({ stockRequests: [rq()] }), now), "stock-request:rq1");
+        return st().wait && st().text === "Chờ trụ sở xử lý" &&
+          st({ transfers: [t("CANCELLED", "rejected")] }).text === "Chờ trụ sở xử lý · CN1 từ chối" &&
+          !st({ transfers: [t("CANCELLED", "rejected"), t("REQUESTED")] }).wait &&
+          st({ transfers: [t("SHIPPED")] }).text === "Đang chuyển 30 từ CN1 (đã xuất)" &&
+          st({ transfers: [t("RECEIVED")] }).text === "Đã nhận 30/50" &&
+          st({ status: "DECLINED" }).text === "Đã báo không đủ hàng" &&
+          a && a.since === ms(30) && a.text.startsWith("CN2 cần thêm 50 Nước") &&
+          alertsFrom(inp({ stockRequests: [rq({ status: "DECLINED" })] }), now).length === 0;
+      });
+      T("yêu cầu thêm hàng: gợi ý CN gửi còn nhiều nhất, trừ chính CN yêu cầu", () => {
+        const inv = [{ product_id: 3, by_branch: { 1: { qty: 20 }, 2: { qty: 500 }, 3: { qty: 80 } } }];
+        return requestSource({ product_id: 3, branch_id: 2 }, inv) === 3 && requestSource({ product_id: 9, branch_id: 2 }, inv) === null;
       });
 
       T("biểu đồ: đỉnh trục tròn số, khoảng n ngày tính cả hôm nay", () =>

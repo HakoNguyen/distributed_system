@@ -216,7 +216,7 @@ def test_publish_transfer_sends_requested_record_writes_nothing(db):
     out = replica.publish_transfer("t1", TransferRequest(**REQ), lambda r: sent.append(r) or 41)
 
     assert out == {"node": "T", "transfer_id": "t1", "offset": 41}
-    assert sent == [{"transfer_id": "t1", "step": "REQUESTED", **REQ, "reason": None}]
+    assert sent == [{"transfer_id": "t1", "step": "REQUESTED", **REQ, "reason": None, "stock_request_id": None}]
     assert count("transfer_snapshot") == 0
 
 

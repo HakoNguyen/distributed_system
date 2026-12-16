@@ -22,5 +22,7 @@ SQL khởi tạo PostgreSQL 16. Mục cần đọc: `docs/db.md`.
   của bước, `published_at`). `replica.sql`: `inventory_snapshot` thêm hai bộ đếm (không nằm trong dấu vân tay), bảng
   `transfer_snapshot`. Cả hai: `topic_progress` (`CREATE TABLE IF NOT EXISTS`: CSDL test chứa cả hai schema, tên bảng
   không được trùng, nên bảng phiếu ở bản sao tên khác).
+- Vòng 12: `branch.sql` bảng `stock_request` (yêu cầu thêm hàng, outbox của bước gửi), `transfer.stock_request_id`;
+  `replica.sql` bảng `stock_request_snapshot`, `transfer_snapshot.stock_request_id`; `reason` cả hai thêm `rejected`.
 
 Quy tắc chung xem CLAUDE.md ở gốc repo.

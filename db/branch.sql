@@ -78,14 +78,27 @@ CREATE TABLE transfer (
     qty          INT         NOT NULL CHECK (qty BETWEEN 1 AND 1000),
     -- Chỉ đi tới: REQUESTED -> SHIPPED -> RECEIVED; REQUESTED -> CANCELLED (huỷ hoặc quá hạn trước khi xuất)
     status       TEXT        NOT NULL CHECK (status IN ('REQUESTED', 'SHIPPED', 'RECEIVED', 'CANCELLED')),
-    reason       TEXT        CHECK (reason IN ('cancelled', 'expired')),
+    reason       TEXT        CHECK (reason IN ('cancelled', 'expired', 'rejected')),  -- rejected: CN nguồn từ chối (vòng 12)
     expire_s     INT         NOT NULL CHECK (expire_s BETWEEN 10 AND 86400),
     seen_at      TIMESTAMPTZ NOT NULL DEFAULT now(),  -- giờ CSDL NÀY lúc nhận phiếu: mốc đếm quá hạn (chỉ đo thời gian chờ)
     movement_id  BIGINT,                              -- TRANSFER_OUT (CN nguồn) hoặc TRANSFER_IN (CN đích)
     published_at TIMESTAMPTZ,                         -- NULL = bước của chi nhánh này chưa lên topic
-    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    stock_request_id TEXT                             -- yêu cầu thêm hàng mà phiếu đáp ứng (vòng 12); NULL = trụ sở tự tạo
 );
 CREATE INDEX transfer_unpublished ON transfer (transfer_id) WHERE published_at IS NULL;
+
+-- Yêu cầu thêm hàng chi nhánh này gửi trụ sở (vòng 12, PT-16). Cũng là OUTBOX của bước gửi: published_at IS NULL =
+-- STOCK_REQUESTED chưa lên topic `transfer`. Trạng thái chỉ đi tới: OPEN -> DECLINED (trụ sở báo không đủ hàng).
+CREATE TABLE stock_request (
+    stock_request_id TEXT        PRIMARY KEY,            -- POS sinh
+    product_id       INT         NOT NULL,
+    qty              INT         NOT NULL CHECK (qty BETWEEN 1 AND 1000),
+    status           TEXT        NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'DECLINED')),
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    published_at     TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- Tiến độ đọc topic của consumer (vòng 10; hiện chỉ `transfer`), ghi CÙNG transaction với lần áp: mất kết nối giữa
 -- chừng thì đọc lại đúng chỗ, áp lại lũy đẳng. IF NOT EXISTS: CSDL test chứa cả schema chi nhánh và bản sao.

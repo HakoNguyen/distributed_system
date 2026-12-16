@@ -137,12 +137,25 @@ CREATE TABLE transfer_snapshot (
     product_id       INT         NOT NULL,
     qty              INT         NOT NULL,
     status           TEXT        NOT NULL CHECK (status IN ('REQUESTED', 'SHIPPED', 'RECEIVED', 'CANCELLED')),
-    reason           TEXT        CHECK (reason IN ('cancelled', 'expired')),
+    reason           TEXT        CHECK (reason IN ('cancelled', 'expired', 'rejected')),
     cancel_requested BOOLEAN     NOT NULL DEFAULT false,  -- đã thấy lệnh huỷ trên topic khi phiếu còn REQUESTED
     expire_s         INT         NOT NULL,
     requested_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     shipped_at       TIMESTAMPTZ,
-    finished_at      TIMESTAMPTZ                          -- RECEIVED hoặc CANCELLED
+    finished_at      TIMESTAMPTZ,                         -- RECEIVED hoặc CANCELLED
+    stock_request_id TEXT                                 -- yêu cầu thêm hàng mà phiếu đáp ứng (vòng 12)
+);
+
+-- Yêu cầu thêm hàng của các chi nhánh ghép từ topic `transfer` (vòng 12), cho dashboard. Chỉ đi tới: OPEN -> DECLINED.
+-- Tên khác bảng `stock_request` của chi nhánh: CSDL test chứa cả hai schema.
+CREATE TABLE stock_request_snapshot (
+    stock_request_id TEXT        PRIMARY KEY,
+    branch_id        INT         NOT NULL,
+    product_id       INT         NOT NULL,
+    qty              INT         NOT NULL,
+    status           TEXT        NOT NULL CHECK (status IN ('OPEN', 'DECLINED')),
+    requested_at     TIMESTAMPTZ NOT NULL DEFAULT now(),  -- giờ bản sao NÀY nhận (chỉ hiển thị)
+    finished_at      TIMESTAMPTZ
 );
 
 -- Tiến độ đọc topic (vòng 10): như ở CSDL chi nhánh. IF NOT EXISTS: CSDL test chứa cả hai schema.

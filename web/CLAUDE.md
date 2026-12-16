@@ -56,7 +56,7 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
 - Màu và font đặt bằng biến CSS ở `:root`.
 - Màn hình hẹp: cột grid chứa bảng phải là `minmax(0, 1fr)` (không dùng `1fr` trần), bảng rộng cuộn trong
   `.table-wrap`; nếu không, bảng `white-space: nowrap` kéo cả trang tràn ngang. Kiểm ở cỡ 375px.
-- Cảnh báo (vòng 6b, danh mục D-01..D-26, P-01..P-12 ở `docs/demo.md` mục 5): dashboard `alertsFrom(input, now)` tính
+- Cảnh báo (vòng 6b, danh mục D-01..D-28, P-01..P-16 ở `docs/demo.md` mục 5): dashboard `alertsFrom(input, now)` tính
   cảnh báo gốc từ overview, digest mọi bản sao, `/cn<N>/api/status`, dò cổng; mỗi sự cố một id cố định, hệ quả (`parent`)
   gộp vào "kéo theo"; `trackAlerts(state, alerts, now)` chống nháy (`ALERT_CONFIRM`), mốc "từ" (server, hoặc "~" trang
   thấy), `hold`/`ttl`, nhật ký sự cố (`localStorage` `minigo.incidents`, thẻ "Nhật ký sự cố" ở tab Hệ thống). Danh sách
@@ -104,6 +104,10 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   `POST api/stock-request`, mã `reqId` giữ khi lỗi mạng/5xx để gửi lại không tạo yêu cầu thứ hai; danh sách `#requests`, chữ
   `requestText`: chỉ ba tình trạng Chờ xử lý / Đã duyệt / Đã huỷ, chi tiết phiếu ở tooltip); đọc `api/stock-request` mỗi lần làm mới (như `api/transfer`); P-13 (`stock-declined:<id>`) khi trụ sở báo
   không đủ hàng; phiếu cần xuất có thêm nút Từ chối (`data-reject`, hỏi `confirm`, `POST api/transfer/{id}/reject`).
+  POS báo CN nhận (chỉ phiếu `to_branch` = mình, theo `age_s` của `api/transfer`): P-14 (`transfer-shipped:<id>`, mức `info`:
+  viền xanh, không tính là sự cố ở nhãn `#sync`) khi phiếu đã xuất, P-15 (`transfer-cancelled:<id>`) khi phiếu huỷ, chữ lý do
+  theo `reason`; P-16 (cùng id) báo CN gửi khi trụ sở huỷ phiếu (`reason` = `cancelled`). Form tạo phiếu chặn số lượng lớn hơn tồn CN gửi theo overview (`sourceQty`; server cũng 422
+  `insufficient_stock`), Tạo phiếu từ yêu cầu điền số lượng không quá tồn CN gửi.
   Dashboard tab Chuyển hàng thẻ `#req-card` (`renderRequests(mergeRequests(cũ, mới))`: gộp qua các bản sao, giữ bước
   xa nhất từng thấy (trạng thái chỉ đi tới), bản sao code cũ không có `stock_requests` thì giữ nguyên; đang trỏ chuột/focus trong bảng thì không vẽ lại; `requestState`: chờ trụ sở / đang chuyển / đã nhận x/y / đã
   báo; nút Tạo phiếu điền form, CN gửi `requestSource`, `trRequest` gắn `stock_request_id` khi vẫn đúng CN nhận, mặt hàng;

@@ -156,7 +156,9 @@ def test_ship_and_receive_blocked_while_recovering(branch_client):
 
     assert branch_client.post("/api/transfer/t1/ship").status_code == 503
     assert branch_client.post("/api/transfer/t1/receive").status_code == 503
-    assert [t["transfer_id"] for t in branch_client.get("/api/transfer").json()] == ["t1"]
+    listed = branch_client.get("/api/transfer").json()
+    assert [t["transfer_id"] for t in listed] == ["t1"]
+    assert 0 <= listed[0]["age_s"] < 60  # POS dùng để chỉ báo CN nhận phiếu mới đổi
     assert transfer_row("t1")["status"] == "REQUESTED"
 
 

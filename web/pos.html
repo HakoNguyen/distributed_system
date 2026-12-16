@@ -86,6 +86,7 @@
   /* Vòng 6: lượt ghi hộ bị từ chối, phục hồi chưa gom đủ */
   #link .al { position: relative; margin-top: .45rem; padding: .3rem 2rem .3rem .8rem; border-left: 3px solid var(--alert); color: var(--alert); font-weight: 500; overflow-wrap: anywhere; }
   #link .al.warn { border-left-color: var(--pending); color: #6B4300; }
+  #link .al.info { border-left-color: var(--ok); color: var(--ink); }
   #link .al small { display: block; font-weight: 400; color: var(--muted); }
   #link button.x { position: absolute; top: .2rem; right: 0; width: 1.6rem; height: 1.6rem; border: 0; border-radius: 6px;
                    background: none; color: var(--muted); font-size: 1.1rem; line-height: 1; }
@@ -635,7 +636,7 @@ async function postHandoff(l) {
 // verdict, replica, central, gates { list, cur, down, lost }, acked (Set request_id đã bấm "Đã biết"), localError, slow (vòng 8).
 // seen: lúc trang thấy lần đầu cảnh báo không có mốc server (giữ giữa các lần gọi, quên khi cảnh báo hết).
 // ---------------------------------------------------------------------------
-const SEV = { warn: 1, bad: 2 };
+const SEV = { info: 0, warn: 1, bad: 2 };   // info: tin vui (hàng đang tới), không phải sự cố
 const CATALOG_ALERT_S = 15;   // P-12: như D-24, bỏ qua lỗi ngắn lúc bầu leader
 const hostOf = (g) => g.replace(/^https?:\/\//, "");
 function posAlerts(c, now, seen = {}) {
@@ -684,6 +685,20 @@ function posAlerts(c, now, seen = {}) {
   (c.requests || []).filter((r) => r.status === "DECLINED" && r.age_s <= 86400).forEach((r) => out.push({
     id: `stock-declined:${r.stock_request_id}`, s: "warn", since: now - r.age_s * 1000,
     text: `Trụ sở chưa đủ ${r.name} để chuyển ${r.qty} cho chi nhánh: vui lòng nhập ngoài hoặc gửi yêu cầu với số lượng nhỏ hơn.` }));
+  // P-14, P-15 (vòng 12): báo chi nhánh nhận khi phiếu chuyển cho mình đã xuất (hàng đang tới) hoặc bị huỷ (kèm lý do, 1 ngày)
+  const why = { cancelled: () => "Trụ sở đã huỷ phiếu", expired: (t) => `CN${t.from_branch} không xuất kịp hạn nên phiếu tự huỷ`,
+    rejected: (t) => `CN${t.from_branch} từ chối chuyển (không đủ hàng hoặc không chuyển được)` };
+  (c.transfers || []).filter((t) => t.to_branch === c.branch).forEach((t) => {
+    if (t.status === "SHIPPED") out.push({ id: `transfer-shipped:${t.transfer_id}`, s: "info", since: now - t.age_s * 1000,
+      text: `CN${t.from_branch} đã xuất ${t.qty} ${t.name} cho chi nhánh, hàng đang tới. Hàng về thì vào Chuyển hàng bấm Nhận.` });
+    else if (t.status === "CANCELLED" && t.age_s <= 86400) out.push({ id: `transfer-cancelled:${t.transfer_id}`, s: "warn",
+      since: now - t.age_s * 1000, text: `Phiếu chuyển ${t.qty} ${t.name} từ CN${t.from_branch} đã huỷ: ` +
+        `${(why[t.reason] || why.cancelled)(t)}. Hàng sẽ không tới; cần hàng thì gửi yêu cầu lại cho trụ sở.` });
+  });
+  // P-16: báo chi nhánh gửi khi trụ sở huỷ phiếu nó chưa xuất (quá hạn, từ chối là việc của chính nó nên không báo)
+  (c.transfers || []).filter((t) => t.from_branch === c.branch && t.status === "CANCELLED" && t.reason === "cancelled" && t.age_s <= 86400)
+    .forEach((t) => out.push({ id: `transfer-cancelled:${t.transfer_id}`, s: "warn", since: now - t.age_s * 1000,
+      text: `Trụ sở đã huỷ phiếu chuyển ${t.qty} ${t.name} cho CN${t.to_branch}: không cần xuất hàng này nữa.` }));
   if (c.localError) out.push({ id: "local", s: "bad", since: c.localError, approx: true,
     text: "Không đọc được dữ liệu của chính chi nhánh. Kiểm tra container api và db." });
   for (const a of out) {
@@ -724,10 +739,10 @@ function renderAlerts(all, st) {
   const before = Object.keys(dismissed).length, list = visiblePos(all, dismissed, !!st), hidden = all.length - list.length;
   if (Object.keys(dismissed).length !== before) saveDismissed();
   document.getElementById("notif-hide-all").hidden = list.filter((a) => !a.rids).length < 2;
-  const n = st?.outbox_backlog ?? 0, bad = list.some((a) => a.s === "bad");
+  const n = st?.outbox_backlog ?? 0, bad = list.some((a) => a.s === "bad"), issue = list.some((a) => a.s !== "info");
   const status = !st && !list.length ? "Đang kiểm tra kết nối…" : n ? `Đang gửi ${n} lượt lên trung tâm` : "Mọi lượt bán đã gửi lên trung tâm";
   const sync = document.getElementById("sync"), count = document.getElementById("bell-count");
-  sync.className = list.length ? (bad ? "down" : "busy") : n ? "busy" : "";
+  sync.className = issue ? (bad ? "down" : "busy") : n ? "busy" : "";
   sync.textContent = list.length ? (bad ? "Có sự cố, bấm chuông để xem" : `Có ${list.length} thông báo`) : status;
   count.hidden = !list.length; count.textContent = list.length; count.className = bad ? "bad" : "";
   const label = list.length ? `Có ${list.length} thông báo` : "Không có thông báo";
@@ -1055,7 +1070,8 @@ let gateLost = null;
 function showAlerts() {
   const now = Date.now();
   renderAlerts(posAlerts({ st: fails ? null : lastSt, recovery, mode: currentMode(), direct: !PREFIX, verdict, replica: replicas[ri], central, slow,
-    gates: { list: gates, cur: gi, down: gateDown, lost: gateLost }, acked, localError, requests: fails ? [] : stockRequests }, now, seenAlerts), fails ? null : lastSt);
+    gates: { list: gates, cur: gi, down: gateDown, lost: gateLost }, acked, localError, requests: fails ? [] : stockRequests,
+    transfers: fails ? [] : transfers, branch: BRANCH }, now, seenAlerts), fails ? null : lastSt);
 }
 async function refresh() {
   try {
@@ -1286,6 +1302,25 @@ function selftest() {
     return l.length === 1 && l[0].id === "stock-declined:rq1" && l[0].s === "warn" && l[0].since === now - 30000 &&
       l[0].text.includes("nhập ngoài") && posAlerts(pctx({ requests: [rq({ status: "OPEN" })] }), now, {}).length === 0 &&
       posAlerts(pctx({ requests: [rq({ age_s: 90000 })] }), now, {}).length === 0;
+  });
+
+  T("P-14, P-15 báo CN nhận: đã xuất là tin (info), huỷ kèm lý do (vàng, 1 ngày); phiếu của CN khác thì không", () => {
+    const t = (o) => ({ transfer_id: "t1", from_branch: 1, to_branch: 2, name: "Mì", qty: 30, status: "SHIPPED", reason: null, age_s: 20, ...o });
+    const one = (o, branch = 2) => posAlerts(pctx({ transfers: [t(o)], branch }), now, {});
+    const sh = one({}), rj = one({ status: "CANCELLED", reason: "rejected" }), ex = one({ status: "CANCELLED", reason: "expired" });
+    return sh.length === 1 && sh[0].id === "transfer-shipped:t1" && sh[0].s === "info" && sh[0].since === now - 20000 && sh[0].text.includes("Nhận") &&
+      rj[0].id === "transfer-cancelled:t1" && rj[0].s === "warn" && rj[0].text.includes("CN1 từ chối") && ex[0].text.includes("không xuất kịp hạn") &&
+      one({ status: "CANCELLED", reason: "cancelled" })[0].text.includes("Trụ sở đã huỷ") &&
+      one({ status: "CANCELLED", age_s: 90000 }).length === 0 && one({ status: "REQUESTED" }).length === 0 &&
+      one({ status: "RECEIVED" }).length === 0 && one({}, 1).length === 0 && visiblePos(sh, { "transfer-shipped:t1": "info" }).length === 0;
+  });
+  T("P-16 báo CN gửi chỉ khi trụ sở huỷ (vàng, 1 ngày); quá hạn, tự từ chối thì không", () => {
+    const one = (o) => posAlerts(pctx({ branch: 1, transfers: [{ transfer_id: "t1", from_branch: 1, to_branch: 2, name: "Mì", qty: 30,
+      status: "CANCELLED", reason: "cancelled", age_s: 20, ...o }] }), now, {});
+    const l = one({});
+    return l.length === 1 && l[0].id === "transfer-cancelled:t1" && l[0].s === "warn" && l[0].text.includes("Trụ sở đã huỷ") &&
+      l[0].text.includes("CN2") && one({ reason: "expired" }).length === 0 && one({ reason: "rejected" }).length === 0 &&
+      one({ age_s: 90000 }).length === 0 && one({ status: "REQUESTED", reason: null }).length === 0;
   });
 
   // Vòng 10 (PT-16): việc của quầy với phiếu điều chuyển

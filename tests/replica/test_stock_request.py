@@ -5,7 +5,7 @@ Yêu cầu mẫu: CN2 cần 50 gói mã 2. Gọi Redpanda thay bằng hàm `send
 """
 import pytest
 from fastapi import HTTPException
-from fixtures import count, progress, stock_request_record, stock_request_row, transfer_record, transfer_row
+from fixtures import count, progress, replica_cell, stock_request_record, stock_request_row, transfer_record, transfer_row
 
 from common.config import TRANSFER_TOPIC
 from common.models import TransferRequest
@@ -87,6 +87,8 @@ def test_publish_transfer_for_request_checks_it(db):
     """PT-16: phiếu gắn yêu cầu phải đúng CN đích và mã hàng của yêu cầu bản sao đã thấy (không thì 422
     `stock_request_mismatch`, không gửi); được chuyển ít hơn số yêu cầu; bản ghi mang `stock_request_id`."""
     ask(0)
+    replica_cell(1, 2, 100)
+    replica_cell(1, 3, 100)
     sent = []
 
     def send(r):

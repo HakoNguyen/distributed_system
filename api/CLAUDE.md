@@ -51,7 +51,8 @@ Một image, bốn tiến trình (`infra/compose.yml`). Mục cần đọc: `doc
 - Vòng 12 (yêu cầu thêm hàng, từ chối): `services/branch.py` `reject_transfer` (`_CANCEL` với `rejected`),
   nhóm 8 `create_stock_request`, `relay_stock_requests(send)` (relay gọi với `send_stock_requests`), `apply_stock_request`,
   `list_stock_requests`; `services/replica.py` nhóm 7 `decline_stock_request(id, send)`, `apply_stock_request`,
-  `query_stock_requests`; `publish_transfer` kiểm `stock_request_id`. `workers/catalog.py` `_apply`: bản ghi topic `transfer`
+  `query_stock_requests`; `publish_transfer` kiểm `stock_request_id` và tồn CN gửi trong `inventory_snapshot` (422 `insufficient_stock`; số bản sao
+  có thể trễ, lúc xuất CN gửi vẫn kiểm, PT-09); `list_transfers` của chi nhánh có `age_s` (POS báo CN nhận P-14, P-15). `workers/catalog.py` `_apply`: bản ghi topic `transfer`
   có `step` `STOCK_*` đi vào `apply_stock_request`; `send_transfer` lấy khoá `transfer_id` hoặc `stock_request_id`.
 
 Quy tắc chung xem CLAUDE.md ở gốc repo.

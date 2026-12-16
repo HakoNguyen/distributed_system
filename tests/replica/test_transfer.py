@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi import HTTPException
-from fixtures import cell, chain_total, count, raw_event, transfer_event, transfer_record, transfer_row
+from fixtures import cell, chain_total, count, raw_event, replica_cell, transfer_event, transfer_record, transfer_row
 
 from common.db import pool
 from common.models import TransferRequest
@@ -211,6 +211,7 @@ def test_overview_lists_transfers_with_age(replica_client):
 def test_publish_transfer_sends_requested_record_writes_nothing(db):
     """PT-16, PT-07: bản sao đưa bản ghi REQUESTED lên topic, trả offset, không ghi CSDL của mình (consumer áp như mọi
     node)."""
+    replica_cell(1, 2, 30)
     sent = []
 
     out = replica.publish_transfer("t1", TransferRequest(**REQ), lambda r: sent.append(r) or 41)
@@ -222,6 +223,7 @@ def test_publish_transfer_sends_requested_record_writes_nothing(db):
 
 def test_publish_transfer_unknown_product_or_broker_down(db):
     """PT-16: mã hàng không có trong danh mục bản sao thì 404, không gửi; broker không xác nhận thì 503."""
+    replica_cell(1, 2, 100)
     sent = []
     with pytest.raises(HTTPException) as e:
         replica.publish_transfer("t1", TransferRequest(**REQ | {"product_id": 99}), lambda r: sent.append(r) or 1)
@@ -238,11 +240,33 @@ def test_publish_transfer_unknown_product_or_broker_down(db):
 def test_put_transfer_endpoint_uses_publisher(replica_client, monkeypatch):
     """PT-16: PUT /api/transfer/{id} gọi publisher của workers/catalog.py."""
     monkeypatch.setattr("workers.catalog.send_transfer", lambda record: 6)
+    replica_cell(1, 2, 100)
 
     r = replica_client.put("/api/transfer/ab12-cd", json=REQ)
 
     assert r.status_code == 200
     assert r.json() == {"node": "T", "transfer_id": "ab12-cd", "offset": 6}
+
+
+
+def test_publish_transfer_more_than_source_stock(db):
+    """PT-16, PT-09: số lượng lớn hơn tồn CN gửi theo bản sao (chưa có ô thì tính 0) thì 422 `insufficient_stock` kèm
+    `qty_on_hand`, không gửi; bằng đúng tồn thì gửi."""
+    sent = []
+    with pytest.raises(HTTPException) as e:
+        replica.publish_transfer("t1", TransferRequest(**REQ), lambda r: sent.append(r) or 1)
+    assert (e.value.status_code, e.value.detail) == (422, {"error": "insufficient_stock", "qty_on_hand": 0})
+
+    replica_cell(1, 2, 29)
+    replica_cell(2, 2, 500)  # tồn CN nhận không tính
+    with pytest.raises(HTTPException) as e:
+        replica.publish_transfer("t1", TransferRequest(**REQ), lambda r: sent.append(r) or 1)
+    assert (e.value.status_code, e.value.detail["qty_on_hand"], sent) == (422, 29, [])
+
+    with pool.connection() as conn:
+        conn.execute("UPDATE inventory_snapshot SET qty_on_hand = 30 WHERE branch_id = 1")
+    assert replica.publish_transfer("t1", TransferRequest(**REQ), lambda r: sent.append(r) or 1)["offset"] == 1
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize("path, bad", [

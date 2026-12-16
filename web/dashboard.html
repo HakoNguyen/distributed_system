@@ -2697,6 +2697,11 @@
       const q = (b) => inv?.by_branch[b]?.qty ?? "?";
       return `${c.product_id} · ${c.name} (CN${from} còn ${q(from)} · CN${to} còn ${q(to)})`;
     }
+    // Tồn của chi nhánh gửi theo số trụ sở đang có (null = chưa biết, để server quyết)
+    function sourceQty(inventory, from, productId) {
+      const p = (inventory || []).find((x) => x.product_id === productId);
+      return p ? (p.by_branch[from]?.qty ?? 0) : null;
+    }
     function fillTrProducts() {
       if (!trView) return;
       const el = document.getElementById("tr-product"), v = el.value;
@@ -2721,6 +2726,9 @@
       const n = (id) => Number(document.getElementById(id).value);
       const body = { from_branch: n("tr-from"), to_branch: n("tr-to"), product_id: n("tr-product"), qty: n("tr-qty"), expire_s: n("tr-expire") };
       if (body.from_branch === body.to_branch) return trMsg("Chi nhánh gửi và chi nhánh nhận phải khác nhau.", false);
+      const have = sourceQty(trView?.inventory, body.from_branch, body.product_id);
+      if (have !== null && body.qty > have) return trMsg(`CN${body.from_branch} chỉ còn ${have} mặt hàng này, không đủ chuyển ${body.qty}. ` +
+        "Giảm số lượng hoặc chọn chi nhánh gửi khác.", false);
       // Phiếu cho yêu cầu của chi nhánh: chỉ gắn khi vẫn đúng chi nhánh nhận và mặt hàng của yêu cầu
       if (trRequest?.to === body.to_branch && trRequest.product_id === body.product_id) body.stock_request_id = trRequest.id;
       const id = newTransferId();
@@ -2730,9 +2738,11 @@
         trMsg(`Đã tạo phiếu ${shortId(id)}. CN${body.from_branch} sẽ thấy phiếu cần xuất trong vài giây; ` +
           `nếu chưa xuất trong ${dur(body.expire_s)} thì phiếu tự huỷ.`, true);
       } catch (e) {
-        trMsg(e.status === 422 ? "Thông tin chưa đúng: số lượng từ 1 đến 1000, hạn từ 10 đến 86400 giây, hai chi nhánh khác nhau."
+        const err = e.data?.detail;
+        trMsg(err?.error === "insufficient_stock" ? `CN${body.from_branch} chỉ còn ${err.qty_on_hand} mặt hàng này, không đủ chuyển ${body.qty}. Giảm số lượng hoặc chọn chi nhánh gửi khác.`
+          : err?.error === "stock_request_mismatch" ? "Yêu cầu của chi nhánh chưa về tới máy chủ trụ sở này; thử lại sau vài giây."
+          : e.status === 422 ? "Thông tin chưa đúng: số lượng từ 1 đến 1000, hạn từ 10 đến 86400 giây, hai chi nhánh khác nhau."
           : e.status === 404 ? "Không tìm thấy mặt hàng này trong danh sách."
-            : e.data?.detail?.error === "stock_request_mismatch" ? "Yêu cầu của chi nhánh chưa về tới máy chủ trụ sở này; thử lại sau vài giây."
             : e.status === 503 ? "Hệ thống đang gặp sự cố nên chưa tạo được phiếu. Vui lòng thử lại sau ít phút."
               : `Chưa tạo được phiếu (${e.message}).`, false);
       }
@@ -2777,10 +2787,15 @@
         const set = (id, v) => { document.getElementById(id).value = v; };
         const src = requestSource(r, trView?.inventory);
         if (src) set("tr-from", src);
-        set("tr-to", r.branch_id); fillTrProducts(); set("tr-product", r.product_id); showTrStock(); set("tr-qty", r.qty);
+        // Không điền quá tồn chi nhánh gửi: thiếu thì chuyển phần đang có, hết hẳn thì gợi ý báo không đủ hàng
+        const have = src ? sourceQty(trView?.inventory, src, r.product_id) ?? r.qty : 0;
+        set("tr-to", r.branch_id); fillTrProducts(); set("tr-product", r.product_id); showTrStock(); set("tr-qty", Math.max(1, Math.min(r.qty, have)));
         trRequest = { id: r.stock_request_id, to: r.branch_id, product_id: r.product_id };
-        trMsg(`Phiếu cho yêu cầu của CN${r.branch_id} (${r.qty} ${r.name}). Đã chọn sẵn chi nhánh còn nhiều hàng nhất; ` +
-          `kiểm tra tồn bên dưới, có thể đổi chi nhánh gửi hoặc giảm số lượng, rồi bấm Tạo phiếu.`, true);
+        trMsg(have <= 0 ? `Không chi nhánh nào còn ${r.name} để chuyển cho CN${r.branch_id}. Bấm "Báo không đủ hàng" để chi nhánh nhập ngoài.`
+          : have < r.qty ? `CN${r.branch_id} cần ${r.qty} ${r.name} nhưng CN${src} (nhiều nhất) chỉ còn ${have}: đã điền ${have}. ` +
+            "Có thể tạo thêm phiếu từ chi nhánh khác cho phần còn thiếu, rồi bấm Tạo phiếu."
+          : `Phiếu cho yêu cầu của CN${r.branch_id} (${r.qty} ${r.name}). Đã chọn sẵn chi nhánh còn nhiều hàng nhất; ` +
+            "kiểm tra tồn bên dưới, có thể đổi chi nhánh gửi hoặc giảm số lượng, rồi bấm Tạo phiếu.", have > 0);
         document.getElementById("tr-from").focus();
         return;
       }
@@ -4191,6 +4206,10 @@
       T("yêu cầu thêm hàng: gợi ý CN gửi còn nhiều nhất, trừ chính CN yêu cầu", () => {
         const inv = [{ product_id: 3, by_branch: { 1: { qty: 20 }, 2: { qty: 500 }, 3: { qty: 80 } } }];
         return requestSource({ product_id: 3, branch_id: 2 }, inv) === 3 && requestSource({ product_id: 9, branch_id: 2 }, inv) === null;
+      });
+      T("phiếu chuyển: tồn CN gửi theo trụ sở (chưa có ô thì 0, mã lạ thì chưa biết)", () => {
+        const inv = [{ product_id: 3, by_branch: { 1: { qty: 50 } } }];
+        return sourceQty(inv, 1, 3) === 50 && sourceQty(inv, 2, 3) === 0 && sourceQty(inv, 1, 9) === null && sourceQty(undefined, 1, 3) === null;
       });
 
       T("biểu đồ: đỉnh trục tròn số, khoảng n ngày tính cả hôm nay", () =>

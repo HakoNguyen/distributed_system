@@ -667,6 +667,12 @@ def publish_transfer(transfer_id: str, req: TransferRequest, send: Callable[[dic
                 "SELECT 1 FROM stock_request_snapshot WHERE stock_request_id = %s AND branch_id = %s AND product_id = %s",
                 (req.stock_request_id, req.to_branch, req.product_id)).fetchone():
             raise HTTPException(422, {"error": "stock_request_mismatch"})
+        # Chặn phiếu vượt tồn CN gửi theo số bản sao này đang có (có thể trễ: lúc xuất CN gửi vẫn kiểm lại, PT-09)
+        cell = conn.execute("SELECT qty_on_hand FROM inventory_snapshot WHERE branch_id = %s AND product_id = %s",
+                            (req.from_branch, req.product_id)).fetchone()
+        have = cell["qty_on_hand"] if cell else 0
+        if req.qty > have:
+            raise HTTPException(422, {"error": "insufficient_stock", "qty_on_hand": have})
     record = {"transfer_id": transfer_id, "step": "REQUESTED", **req.model_dump(), "reason": None}
     return {"node": NODE_NAME, "transfer_id": transfer_id, "offset": _send_transfer(record, send)}
 

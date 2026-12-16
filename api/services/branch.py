@@ -661,7 +661,8 @@ def list_transfers() -> list[dict]:
         return conn.execute(
             """SELECT t.transfer_id, t.from_branch, t.to_branch, t.product_id,
                       coalesce(p.name, 'Mã ' || t.product_id) AS name, t.qty, t.status, t.reason, t.expire_s,
-                      t.seen_at, t.movement_id, t.published_at
+                      t.seen_at, t.movement_id, t.published_at,
+                      extract(epoch FROM now() - t.updated_at)::int AS age_s
                FROM transfer t LEFT JOIN product p USING (product_id)
                ORDER BY t.seen_at DESC, t.transfer_id LIMIT 50"""
         ).fetchall()

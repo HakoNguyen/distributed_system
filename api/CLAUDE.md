@@ -48,5 +48,10 @@ Một image, bốn tiến trình (`infra/compose.yml`). Mục cần đọc: `doc
   `relay_batch(send)` rồi `relay_transfers(send_transfers)`, cùng producer. Router: chi nhánh `GET /api/transfer`,
   `POST /api/transfer/{id}/ship|receive` (qua `require_online`); bản sao `PUT /api/transfer/{id}`,
   `POST /api/transfer/{id}/cancel`, `GET /api/transfer`, overview thêm `transfers`.
+- Vòng 12 (yêu cầu thêm hàng, từ chối): `services/branch.py` `reject_transfer` (`_CANCEL` với `rejected`),
+  nhóm 8 `create_stock_request`, `relay_stock_requests(send)` (relay gọi với `send_stock_requests`), `apply_stock_request`,
+  `list_stock_requests`; `services/replica.py` nhóm 7 `decline_stock_request(id, send)`, `apply_stock_request`,
+  `query_stock_requests`; `publish_transfer` kiểm `stock_request_id`. `workers/catalog.py` `_apply`: bản ghi topic `transfer`
+  có `step` `STOCK_*` đi vào `apply_stock_request`; `send_transfer` lấy khoá `transfer_id` hoặc `stock_request_id`.
 
 Quy tắc chung xem CLAUDE.md ở gốc repo.

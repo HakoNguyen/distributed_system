@@ -127,6 +127,8 @@ class TransferRequest(BaseModel):
     qty: int = Field(gt=0, le=1000, strict=True)
     # Hạn xuất (giây), CN nguồn tự đếm bằng đồng hồ CSDL của nó từ lúc nhận phiếu; quá hạn chưa xuất thì tự huỷ
     expire_s: int = Field(default=600, ge=10, le=86400, strict=True)
+    # Vòng 12: yêu cầu thêm hàng mà phiếu đáp ứng (NULL = trụ sở tự tạo)
+    stock_request_id: str | None = Field(default=None, pattern=TRANSFER_ID)
 
     @model_validator(mode="after")
     def _two_branches(self):
@@ -140,4 +142,18 @@ class TransferRecord(TransferRequest):
     đủ (topic không compact). Dữ liệu đọc từ Redpanda: kiểm trước khi áp."""
     transfer_id: str = Field(pattern=TRANSFER_ID)
     step: Literal["REQUESTED", "CANCEL_REQUESTED", "SHIPPED", "CANCELLED", "RECEIVED"]
-    reason: Literal["cancelled", "expired"] | None = None
+    reason: Literal["cancelled", "expired", "rejected"] | None = None
+
+
+class StockRequestCreate(BaseModel):
+    """Body của POST /api/stock-request (vòng 12): chi nhánh xin trụ sở thêm hàng; trụ sở chọn nơi chuyển."""
+    stock_request_id: str = Field(pattern=TRANSFER_ID)   # POS sinh, gửi lại cùng mã không tạo yêu cầu thứ hai
+    product_id: int = Field(gt=0, strict=True)
+    qty: int = Field(gt=0, le=1000, strict=True)
+
+
+class StockRequestRecord(StockRequestCreate):
+    """Bản ghi yêu cầu thêm hàng trên topic `transfer` (khoá = stock_request_id, vòng 12). Dữ liệu đọc từ Redpanda: kiểm
+    trước khi áp."""
+    step: Literal["STOCK_REQUESTED", "STOCK_DECLINED"]
+    branch_id: int = Field(gt=0, strict=True)

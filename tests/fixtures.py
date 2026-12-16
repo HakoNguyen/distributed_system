@@ -238,11 +238,27 @@ def event_log_row(branch_id: int, movement_id: int) -> dict | None:
 # Điều chuyển (vòng 10, PT-16)
 # ---------------------------------------------------------------------------
 def transfer_record(step: str, transfer_id: str = "t1", *, from_branch: int = 1, to_branch: int = 2,
-                    product_id: int = 2, qty: int = 5, expire_s: int = 600, reason: str | None = None) -> dict:
+                    product_id: int = 2, qty: int = 5, expire_s: int = 600, reason: str | None = None,
+                    stock_request_id: str | None = None) -> dict:
     """Giá trị một thông điệp topic `transfer` (docs/api.md mục 3): một bước của phiếu. Test chi nhánh có BRANCH_ID 1:
     mặc định chi nhánh là CN nguồn; to_branch=1 thì là CN đích."""
     return {"transfer_id": transfer_id, "step": step, "from_branch": from_branch, "to_branch": to_branch,
-            "product_id": product_id, "qty": qty, "expire_s": expire_s, "reason": reason}
+            "product_id": product_id, "qty": qty, "expire_s": expire_s, "reason": reason,
+            "stock_request_id": stock_request_id}
+
+
+def stock_request_record(step: str, stock_request_id: str = "rq1", *, branch_id: int = 1, product_id: int = 2,
+                         qty: int = 50) -> dict:
+    """Bản ghi yêu cầu thêm hàng trên topic `transfer` (vòng 12, docs/api.md mục 3). Mặc định là yêu cầu của CN1 (chi
+    nhánh của test chi nhánh)."""
+    return {"stock_request_id": stock_request_id, "step": step, "branch_id": branch_id, "product_id": product_id,
+            "qty": qty}
+
+
+def stock_request_row(stock_request_id: str, table: str = "stock_request") -> dict | None:
+    """Dòng yêu cầu ở chi nhánh (`stock_request`) hoặc bản sao (`stock_request_snapshot`)."""
+    with pool.connection() as conn:
+        return conn.execute(f"SELECT * FROM {table} WHERE stock_request_id = %s", (stock_request_id,)).fetchone()
 
 
 def transfer_row(transfer_id: str, table: str = "transfer") -> dict | None:

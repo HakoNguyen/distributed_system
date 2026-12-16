@@ -17,7 +17,7 @@ from common.config import (NODE_NAME, NODE_TIMEOUT_S, RECONCILE_AFTER_S, REPLICA
                            SUSPECT_AFTER_S, TRANSFER_TOPIC, VIEW_STALE_S)
 from common.db import pool
 from common.models import (BranchView, CatalogChange, CatalogRecord, HandoffAck, HandoffSale, Heartbeat,
-                           MovementEvent, SnapshotCell, TransferRecord, TransferRequest)
+                           MovementEvent, SnapshotCell, StockRequestRecord, TransferRecord, TransferRequest)
 
 
 # ---------------------------------------------------------------------------
@@ -662,6 +662,11 @@ def publish_transfer(transfer_id: str, req: TransferRequest, send: Callable[[dic
     with pool.connection() as conn:
         if not conn.execute("SELECT 1 FROM product WHERE product_id = %s", (req.product_id,)).fetchone():
             raise HTTPException(404, {"error": "product_not_found"})
+        # Vòng 12: phiếu đáp ứng yêu cầu phải đúng CN đích, mã hàng của yêu cầu bản sao này đã thấy (số lượng được ít hơn)
+        if req.stock_request_id and not conn.execute(
+                "SELECT 1 FROM stock_request_snapshot WHERE stock_request_id = %s AND branch_id = %s AND product_id = %s",
+                (req.stock_request_id, req.to_branch, req.product_id)).fetchone():
+            raise HTTPException(422, {"error": "stock_request_mismatch"})
     record = {"transfer_id": transfer_id, "step": "REQUESTED", **req.model_dump(), "reason": None}
     return {"node": NODE_NAME, "transfer_id": transfer_id, "offset": _send_transfer(record, send)}
 
@@ -671,7 +676,7 @@ def request_cancel(transfer_id: str, send: Callable[[dict], int]) -> dict:
     thật ở CN nguồn: bản sao chưa thấy phiếu đã xuất mà vẫn gửi lệnh thì CN nguồn bỏ qua (PT-16)."""
     with pool.connection() as conn:
         t = conn.execute(
-            """SELECT transfer_id, from_branch, to_branch, product_id, qty, expire_s, status
+            """SELECT transfer_id, from_branch, to_branch, product_id, qty, expire_s, status, stock_request_id
                FROM transfer_snapshot WHERE transfer_id = %s""",
             (transfer_id,),
         ).fetchone()
@@ -703,9 +708,9 @@ def apply_transfer(record: dict, offset: int) -> str:
         else:
             n = conn.execute(
                 """INSERT INTO transfer_snapshot (transfer_id, from_branch, to_branch, product_id, qty, status, reason,
-                                                 expire_s, shipped_at, finished_at)
+                                                 expire_s, stock_request_id, shipped_at, finished_at)
                    VALUES (%(transfer_id)s, %(from_branch)s, %(to_branch)s, %(product_id)s, %(qty)s, %(step)s, %(reason)s,
-                           %(expire_s)s, CASE WHEN %(step)s = 'SHIPPED' THEN now() END,
+                           %(expire_s)s, %(stock_request_id)s, CASE WHEN %(step)s = 'SHIPPED' THEN now() END,
                            CASE WHEN %(step)s IN ('RECEIVED', 'CANCELLED') THEN now() END)
                    ON CONFLICT (transfer_id) DO UPDATE
                    SET status = EXCLUDED.status, reason = EXCLUDED.reason,
@@ -733,4 +738,63 @@ def query_transfers(conn) -> list[dict]:
                   extract(epoch FROM now() - coalesce(t.finished_at, t.shipped_at, t.requested_at))::int AS age_s
            FROM transfer_snapshot t LEFT JOIN product p USING (product_id)
            ORDER BY t.requested_at DESC, t.transfer_id LIMIT 100"""
+    ).fetchall()
+
+
+# ---------------------------------------------------------------------------
+# 7. Yêu cầu thêm hàng (vòng 12, PT-16). Chi nhánh gửi qua relay; bản sao ghép để dashboard xử lý và chỉ đưa lệnh "báo
+#    không đủ hàng" của trụ sở lên topic (như huỷ phiếu), không quyết bước nào của chi nhánh.
+# ---------------------------------------------------------------------------
+def decline_stock_request(stock_request_id: str, send: Callable[[dict], int]) -> dict:
+    """Trụ sở báo không đủ hàng (POST /api/stock-request/{id}/decline). Đọc xong (đóng kết nối) rồi mới gửi lên topic."""
+    with pool.connection() as conn:
+        r = conn.execute(
+            """SELECT r.stock_request_id, r.branch_id, r.product_id, r.qty, r.status,
+                      EXISTS (SELECT 1 FROM transfer_snapshot t WHERE t.stock_request_id = r.stock_request_id
+                              AND t.status IN ('REQUESTED', 'SHIPPED')) AS busy
+               FROM stock_request_snapshot r WHERE r.stock_request_id = %s""",
+            (stock_request_id,),
+        ).fetchone()
+    if r is None:
+        raise HTTPException(404, {"error": "stock_request_not_found"})
+    if r["status"] != "OPEN" or r["busy"]:
+        raise HTTPException(409, {"error": "stock_request_not_declinable",
+                                  "status": r["status"] if r["status"] != "OPEN" else "IN_PROGRESS"})
+    record = {"stock_request_id": stock_request_id, "step": "STOCK_DECLINED", "branch_id": r["branch_id"],
+              "product_id": r["product_id"], "qty": r["qty"]}
+    return {"node": NODE_NAME, "stock_request_id": stock_request_id, "offset": _send_transfer(record, send)}
+
+
+def apply_stock_request(record: dict, offset: int) -> str:
+    """Áp bản ghi yêu cầu vào stock_request_snapshot, MỘT transaction kèm tiến độ; chỉ đi tới (OPEN -> DECLINED)."""
+    rec = StockRequestRecord.model_validate(record)
+    with pool.connection() as conn, conn.transaction():
+        conn.execute(
+            """INSERT INTO topic_progress (topic, next_offset) VALUES (%s, %s)
+               ON CONFLICT (topic) DO UPDATE SET next_offset = greatest(topic_progress.next_offset, EXCLUDED.next_offset)""",
+            (TRANSFER_TOPIC, offset + 1),
+        )
+        n = conn.execute(
+            """INSERT INTO stock_request_snapshot (stock_request_id, branch_id, product_id, qty, status, finished_at)
+               VALUES (%(stock_request_id)s, %(branch_id)s, %(product_id)s, %(qty)s,
+                       CASE WHEN %(step)s = 'STOCK_DECLINED' THEN 'DECLINED' ELSE 'OPEN' END,
+                       CASE WHEN %(step)s = 'STOCK_DECLINED' THEN now() END)
+               ON CONFLICT (stock_request_id) DO UPDATE SET status = EXCLUDED.status, finished_at = EXCLUDED.finished_at
+               WHERE stock_request_snapshot.status = 'OPEN' AND EXCLUDED.status = 'DECLINED'""",
+            rec.model_dump(),
+        ).rowcount
+    return "applied" if n else "stale"
+
+
+def query_stock_requests(conn) -> list[dict]:
+    """100 yêu cầu mới nhất cho dashboard, kèm các phiếu đáp ứng; age_s theo đồng hồ bản sao này (chỉ hiển thị)."""
+    return conn.execute(
+        """SELECT r.stock_request_id, r.branch_id, r.product_id, coalesce(p.name, 'Mã ' || r.product_id) AS name, r.qty,
+                  r.status, r.requested_at, r.finished_at,
+                  extract(epoch FROM now() - coalesce(r.finished_at, r.requested_at))::int AS age_s,
+                  coalesce((SELECT json_agg(json_build_object('transfer_id', t.transfer_id, 'from_branch', t.from_branch,
+                                   'qty', t.qty, 'status', t.status, 'reason', t.reason) ORDER BY t.requested_at)
+                            FROM transfer_snapshot t WHERE t.stock_request_id = r.stock_request_id), '[]') AS transfers
+           FROM stock_request_snapshot r LEFT JOIN product p USING (product_id)
+           ORDER BY r.requested_at DESC, r.stock_request_id LIMIT 100"""
     ).fetchall()

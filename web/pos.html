@@ -39,6 +39,7 @@
   body.view-transfer nav .seg button[aria-checked="true"] { background: none; color: var(--muted); font-weight: 500; }
   body.view-transfer #nav-transfer { background: color-mix(in srgb, var(--c) 12%, #fff); color: var(--c); font-weight: 600; }
   body.view-transfer #products-card { display: none; }
+  body:not(.view-transfer) #request-card { display: none; }
   body.view-history nav .seg button[aria-checked="true"] { background: none; color: var(--muted); font-weight: 500; }
   body.view-history #nav-history { background: color-mix(in srgb, var(--c) 12%, #fff); color: var(--c); font-weight: 600; }
   body.view-history #products-card, body.view-history #transfers-card { display: none; }
@@ -200,6 +201,23 @@
   #transfers li span { flex: 1 1 14rem; min-width: 0; }
   #transfers button { border: 0; border-radius: 8px; padding: .4rem .9rem; font-weight: 700; background: var(--c); color: #fff; white-space: nowrap; }
   #transfers button:disabled { opacity: .45; cursor: not-allowed; }
+  #transfers button.ghost { background: #fff; color: var(--muted); border: 1px solid var(--rule); font-weight: 600; }
+  /* ---------- Yêu cầu thêm hàng (vòng 12): chỉ ở màn Chuyển hàng ---------- */
+  #request-form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; padding: .8rem 1rem; border-bottom: 1px solid var(--rule); }
+  #request-form label { display: grid; gap: .2rem; font-size: .82rem; color: var(--muted); }
+  #request-form label:first-child { flex: 1 1 14rem; }
+  #request-form select, #request-form input { font: inherit; padding: .4rem .6rem; border: 1px solid var(--rule); border-radius: 8px; min-width: 0; }
+  #request-form input { width: 6rem; }
+  #request-form button { border: 0; border-radius: 8px; padding: .45rem .9rem; font-weight: 700; background: var(--c); color: #fff; }
+  #request-form button:disabled { opacity: .45; cursor: not-allowed; }
+  #requests { list-style: none; margin: 0; padding: 0; }
+  #requests li { display: flex; flex-wrap: wrap; gap: .2rem .8rem; padding: .55rem 1rem; border-bottom: 1px solid var(--rule); font-size: .9rem; }
+  #requests li:last-child { border-bottom: 0; }
+  #requests li span:first-child { flex: 1 1 12rem; }
+  #requests li .st { color: var(--muted); }
+  #requests li.declined .st { color: var(--alert); font-weight: 600; }
+  #requests li.ok .st { color: var(--ok); }
+  #requests li.empty { color: var(--muted); justify-content: center; padding: 1.2rem 1rem; }
 
   /* ---------- Lịch sử bán, nhập: số lượng không dấu, nền đỏ nhạt là bán, xanh nhạt là nhập ---------- */
   #history-card .card-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
@@ -282,6 +300,16 @@
   <section class="panel" id="transfers-card" hidden>
     <div class="card-head">Chuyển hàng giữa chi nhánh</div>
     <ul id="transfers" aria-label="Phiếu điều chuyển" aria-live="polite"></ul>
+  </section>
+
+  <section class="panel" id="request-card">
+    <div class="card-head">Yêu cầu thêm hàng từ trụ sở</div>
+    <form id="request-form" autocomplete="off">
+      <label>Mặt hàng cần thêm<select id="rq-product"></select></label>
+      <label>Số lượng<input type="number" id="rq-qty" min="1" max="1000" step="1" required></label>
+      <button type="submit">Gửi yêu cầu</button>
+    </form>
+    <ul id="requests" aria-label="Yêu cầu đã gửi" aria-live="polite"></ul>
   </section>
 
   <section class="panel" id="history-card" hidden>
@@ -440,6 +468,7 @@ const TRANSFER_ERR = {
   transfer_not_shippable: "Phiếu đã huỷ (huỷ hoặc quá hạn trước khi xuất), không xuất nữa.",
   transfer_not_receivable: "Chi nhánh chưa nhận được tin phiếu đã xuất; chờ có mạng rồi nhận.",
   transfer_not_found: "Chi nhánh chưa có phiếu này.",
+  transfer_not_rejectable: "Phiếu đã xuất hoặc đã huỷ, không từ chối được nữa.",
   product_not_found: "Mã hàng chưa có trong danh mục chi nhánh; chờ danh mục cập nhật rồi nhận.",
   branch_recovering: "Chi nhánh đang phục hồi (áp ghi hộ); thử lại sau vài giây.",
 };
@@ -454,24 +483,67 @@ function renderTransfers() {
   document.getElementById("kpi-tr-card").className = todo ? "kpi warn" : "kpi";
   document.getElementById("transfers").innerHTML = rows.map(({ t, a }) => `<li class="${a.action ? "" : "wait"}">
     <span><b>Điều chuyển</b> · ${esc(a.text)} <small>(phiếu ${esc(t.transfer_id.slice(0, 8))})</small></span>
+    ${a.action === "ship" ? `<button type="button" class="ghost" data-reject="${esc(t.transfer_id)}" ${currentMode() === "local" ? "" : "disabled"}>Từ chối</button>` : ""}
     ${a.action ? `<button type="button" data-${a.action}="${esc(t.transfer_id)}" ${currentMode() === "local" ? "" : "disabled"}>${a.action === "ship" ? "Xuất" : "Nhận"}</button>` : ""}</li>`).join("")
     || `<li class="empty">${currentMode() === "local" ? "Chưa có phiếu chuyển hàng nào cho chi nhánh này. Trụ sở tạo phiếu thì phiếu sẽ hiện ở đây."
         : "Chưa đọc được phiếu chuyển hàng: chi nhánh đang mất kết nối."}</li>`;
 }
 document.getElementById("transfers").addEventListener("click", async (ev) => {
-  const b = ev.target.closest("button[data-ship], button[data-receive]");
+  const b = ev.target.closest("button[data-ship], button[data-receive], button[data-reject]");
   if (!b) return;
-  const step = b.dataset.ship ? "ship" : "receive", id = b.dataset.ship || b.dataset.receive;
+  const step = b.dataset.ship ? "ship" : b.dataset.receive ? "receive" : "reject", id = b.dataset.ship || b.dataset.receive || b.dataset.reject;
+  if (step === "reject" && !confirm("Từ chối phiếu này? Hàng không bị trừ; trụ sở sẽ chọn chi nhánh khác hoặc báo chi nhánh cần hàng.")) return;
   b.disabled = true;
   try {
     // Lũy đẳng theo phiếu (request_id '<id>:OUT|IN' ở server): lỗi mạng thì bấm lại không trừ hay cộng hai lần
     const r = await post(`api/transfer/${encodeURIComponent(id)}/${step}`);
-    toast(`${step === "ship" ? "Đã xuất" : "Đã nhận"} hàng phiếu ${id.slice(0, 8)}${r.replayed ? " (đã ghi từ trước)" : ""}. Tồn còn ${r.qty_on_hand}.`);
+    toast(step === "reject" ? `Đã từ chối phiếu ${id.slice(0, 8)}; trụ sở sẽ được báo.`
+      : `${step === "ship" ? "Đã xuất" : "Đã nhận"} hàng phiếu ${id.slice(0, 8)}${r.replayed ? " (đã ghi từ trước)" : ""}. Tồn còn ${r.qty_on_hand}.`);
   } catch (e) {
     const err = e.data?.detail?.error;
     toast(err === "insufficient_stock" ? `Không đủ hàng để xuất: chỉ còn ${e.data.detail.qty_on_hand}.`
-      : TRANSFER_ERR[err] ?? (e.status ? `Không ${step === "ship" ? "xuất" : "nhận"} được (mã lỗi ${e.status}).`
+      : TRANSFER_ERR[err] ?? (e.status ? `Không ${step === "ship" ? "xuất" : step === "receive" ? "nhận" : "từ chối"} được (mã lỗi ${e.status}).`
       : "Chưa rõ đã ghi chưa (mất kết nối); bấm lại an toàn, không trừ hay cộng hai lần."), true);
+  }
+  refresh();
+});
+
+// Yêu cầu thêm hàng (vòng 12): chi nhánh chỉ nói cần gì, bao nhiêu; trụ sở chọn chi nhánh chuyển hoặc báo không đủ hàng.
+// Tình trạng ghép từ các phiếu đáp ứng. Hàm thuần: selftest.
+function requestText(r) {
+  const tr = r.transfers || [];
+  const open = tr.find((t) => t.status === "REQUESTED" || t.status === "SHIPPED");
+  const got = tr.filter((t) => t.status === "RECEIVED").reduce((s, t) => s + t.qty, 0);
+  if (r.status === "DECLINED") return { cls: "declined", text: "Trụ sở báo chưa đủ hàng: nhập ngoài hoặc gửi yêu cầu nhỏ hơn" };
+  if (open) return { cls: "", text: `Trụ sở chọn CN${open.from_branch} chuyển ${open.qty}` + (open.status === "SHIPPED" ? ", hàng đang đi đường" : ", chờ CN" + open.from_branch + " xuất") };
+  if (got) return { cls: "ok", text: `Đã nhận ${got}/${r.qty}` };
+  return { cls: "", text: tr.length ? "Chờ trụ sở chọn chi nhánh khác" : "Chờ trụ sở xử lý" };
+}
+let stockRequests = [], reqId = null;   // reqId: mã đang gửi; lỗi mạng thì giữ để gửi lại không tạo yêu cầu thứ hai (PT-08)
+function renderRequests() {
+  const sel = document.getElementById("rq-product"), keep = sel.value;
+  const opts = products.map((p) => `<option value="${p.product_id}">${p.product_id} · ${esc(p.name)} (còn ${p.qty_on_hand})</option>`).join("");
+  if (sel.dataset.html !== opts && document.activeElement !== sel) { sel.innerHTML = opts; sel.dataset.html = opts; if (keep) sel.value = keep; }
+  document.querySelector("#request-form button").disabled = currentMode() !== "local";
+  document.getElementById("requests").innerHTML = stockRequests.slice(0, 10).map((r) => {
+    const st = requestText(r);
+    return `<li class="${st.cls}"><span><b>${r.qty} ${esc(r.name)}</b> <small>· ${clock(r.created_at)}</small></span><span class="st">${esc(st.text)}</span></li>`;
+  }).join("") || `<li class="empty">Chưa gửi yêu cầu nào.</li>`;
+}
+["rq-product", "rq-qty"].forEach((id) => document.getElementById(id).addEventListener("input", () => { reqId = null; }));
+document.getElementById("request-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const product_id = Number(document.getElementById("rq-product").value), qty = Number(document.getElementById("rq-qty").value);
+  reqId ??= newRequestId();
+  try {
+    const r = await post("api/stock-request", { stock_request_id: reqId, product_id, qty });
+    reqId = null;
+    document.getElementById("rq-qty").value = "";
+    toast(`Đã gửi trụ sở yêu cầu thêm ${r.qty} ${byId(product_id)?.name ?? "mã " + product_id}${r.replayed ? " (đã gửi từ trước)" : ""}.`);
+  } catch (e) {
+    if (e.status && e.status < 500) reqId = null;
+    toast(e.status === 404 ? "Mã hàng chưa có trong danh mục chi nhánh." : e.status === 422 ? "Số lượng từ 1 đến 1000."
+      : "Chưa rõ đã gửi chưa (mất kết nối); bấm gửi lại an toàn, không tạo yêu cầu thứ hai.", true);
   }
   refresh();
 });
@@ -609,6 +681,10 @@ function posAlerts(c, now, seen = {}) {
   if (db?.role === "primary" && !db.standby?.connected) out.push(db.sync_mode === "sync"
     ? { id: "standby", s: "bad", since: null, text: "CSDL chi nhánh chạy đồng bộ mà không có standby: lượt bán đang treo. Chạy make sync-mode MODE=async." }
     : { id: "standby", s: "warn", since: null, text: "CSDL chi nhánh không có standby: mất primary lúc này là mất dữ liệu (quầy vẫn bán)." });
+  // P-13 (vòng 12): trụ sở báo không đủ hàng cho yêu cầu của chi nhánh; hiện 1 ngày, ẩn được bằng ×
+  (c.requests || []).filter((r) => r.status === "DECLINED" && r.age_s <= 86400).forEach((r) => out.push({
+    id: `stock-declined:${r.stock_request_id}`, s: "warn", since: now - r.age_s * 1000,
+    text: `Trụ sở chưa đủ ${r.name} để chuyển ${r.qty} cho chi nhánh: vui lòng nhập ngoài hoặc gửi yêu cầu với số lượng nhỏ hơn.` }));
   if (c.localError) out.push({ id: "local", s: "bad", since: c.localError, approx: true,
     text: "Không đọc được dữ liệu của chính chi nhánh. Kiểm tra container api và db." });
   for (const a of out) {
@@ -840,11 +916,11 @@ function renderHead() {
   document.getElementById("history-card").hidden = view !== "history";
   document.getElementById("page-title").textContent = view === "transfer" ? "Chuyển hàng" : view === "history" ? "Lịch sử bán, nhập"
     : mode === "sale" ? "Bán hàng" : "Nhập hàng";
-  document.getElementById("page-hint").textContent = view === "transfer" ? "Bấm Xuất khi giao hàng cho chi nhánh khác, bấm Nhận khi hàng đã tới quầy."
+  document.getElementById("page-hint").textContent = view === "transfer" ? "Bấm Xuất khi giao hàng cho chi nhánh khác, bấm Nhận khi hàng đã tới quầy. Thiếu hàng thì gửi yêu cầu, trụ sở chọn chi nhánh chuyển."
     : view === "history" ? "100 lượt gần nhất của chi nhánh. Bấm Bán, Nhập hoặc Điều chuyển để lọc, bấm lại để xem tất cả."
     : mode === "sale" ? "Quét mã hoặc bấm vào mặt hàng để thêm vào phiếu bán." : "Hàng mới về: chọn mặt hàng, nhập số lượng rồi bấm Nhập kho.";
 }
-document.getElementById("nav-transfer").addEventListener("click", () => { view = "transfer"; renderHead(); renderTransfers(); });
+document.getElementById("nav-transfer").addEventListener("click", () => { view = "transfer"; renderHead(); renderTransfers(); renderRequests(); });
 document.getElementById("nav-history").addEventListener("click", () => { view = "history"; renderHead(); renderHistory(); loadHistory(); });
 
 function renderCart() {
@@ -980,7 +1056,7 @@ let gateLost = null;
 function showAlerts() {
   const now = Date.now();
   renderAlerts(posAlerts({ st: fails ? null : lastSt, recovery, mode: currentMode(), direct: !PREFIX, verdict, replica: replicas[ri], central, slow,
-    gates: { list: gates, cur: gi, down: gateDown, lost: gateLost }, acked, localError }, now, seenAlerts), fails ? null : lastSt);
+    gates: { list: gates, cur: gi, down: gateDown, lost: gateLost }, acked, localError, requests: fails ? [] : stockRequests }, now, seenAlerts), fails ? null : lastSt);
 }
 async function refresh() {
   try {
@@ -994,6 +1070,8 @@ async function refresh() {
     // Phiếu điều chuyển (vòng 10): đọc riêng, lỗi thì giữ danh sách cũ, không tính là chi nhánh lỗi
     transfers = await fetch(gi === 0 ? "api/transfer" : apiUrl(gates[gi], PREFIX, "api/transfer"), { cache: "no-store", signal: AbortSignal.timeout(4000) })
       .then((r) => (r.ok ? r.json() : transfers)).catch(() => transfers);
+    stockRequests = await fetch(gi === 0 ? "api/stock-request" : apiUrl(gates[gi], PREFIX, "api/stock-request"), { cache: "no-store", signal: AbortSignal.timeout(4000) })
+      .then((r) => (r.ok ? r.json() : stockRequests)).catch(() => stockRequests);
   } catch (e) {
     // call() vừa chuyển cổng thì đã tự báo và không tính là chi nhánh lỗi; lần làm mới sau đi cổng mới
     if (!e.gateSwitched) { fails++; slow = !!e.slow; }
@@ -1006,6 +1084,7 @@ async function refresh() {
   if (m !== lastMode) { lastMode = m; renderCart(); }
   if (m !== "local") transfers = [];   // chi nhánh không trả lời: không hiện phiếu cũ với nút bấm
   renderTransfers();
+  renderRequests();
   if (view === "history") loadHistory();
 }
 
@@ -1189,6 +1268,25 @@ function selftest() {
     const st = { ...cst(20), relay: { failing_since: iso(25) } };
     const l = posAlerts(pctx({ st }), now, {});
     return l.length === 1 && l[0].id === "relay" && l[0].text.includes("danh mục");
+  });
+
+  // Vòng 12: yêu cầu thêm hàng, trụ sở báo không đủ hàng (P-13)
+  T("yêu cầu thêm hàng: tình trạng theo phiếu đáp ứng và lời báo của trụ sở", () => {
+    const rq = (o) => ({ stock_request_id: "rq1", name: "Nước", qty: 50, status: "OPEN", age_s: 10, transfers: [], ...o });
+    const t = (status, reason = null) => ({ from_branch: 3, qty: 30, status, reason });
+    return requestText(rq()).text === "Chờ trụ sở xử lý" &&
+      requestText(rq({ transfers: [t("CANCELLED", "rejected")] })).text === "Chờ trụ sở chọn chi nhánh khác" &&
+      requestText(rq({ transfers: [t("REQUESTED")] })).text === "Trụ sở chọn CN3 chuyển 30, chờ CN3 xuất" &&
+      requestText(rq({ transfers: [t("SHIPPED")] })).text === "Trụ sở chọn CN3 chuyển 30, hàng đang đi đường" &&
+      requestText(rq({ transfers: [t("RECEIVED")] })).text === "Đã nhận 30/50" &&
+      requestText(rq({ status: "DECLINED" })).cls === "declined";
+  });
+  T("P-13 trụ sở báo không đủ hàng: vàng, mốc theo age_s, 1 ngày; yêu cầu còn chờ thì không báo", () => {
+    const rq = (o) => ({ stock_request_id: "rq1", name: "Nước", qty: 50, status: "DECLINED", age_s: 30, transfers: [], ...o });
+    const l = posAlerts(pctx({ requests: [rq()] }), now, {});
+    return l.length === 1 && l[0].id === "stock-declined:rq1" && l[0].s === "warn" && l[0].since === now - 30000 &&
+      l[0].text.includes("nhập ngoài") && posAlerts(pctx({ requests: [rq({ status: "OPEN" })] }), now, {}).length === 0 &&
+      posAlerts(pctx({ requests: [rq({ age_s: 90000 })] }), now, {}).length === 0;
   });
 
   // Vòng 10 (PT-16): việc của quầy với phiếu điều chuyển

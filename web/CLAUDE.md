@@ -100,6 +100,14 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   Hôm nay / 7 / 30 ngày hoặc chọn ngày, `lastDays`); `loadSales` gọi `api/sales` qua `fetchWithTimeout` khi đổi lọc và mỗi
   `SALES_EVERY_MS`; trục `niceMax`, tiền rút gọn `compact` ("1,5 triệu"); chú thích `#chart-tip` khi rê chuột hoặc Tab qua
   cột; "Xem dạng bảng" `#days-table`.
+- Yêu cầu thêm hàng (vòng 12): POS màn Chuyển hàng thẻ `#request-card` (form `#request-form`: mặt hàng, số lượng;
+  `POST api/stock-request`, mã `reqId` giữ khi lỗi mạng/5xx để gửi lại không tạo yêu cầu thứ hai; danh sách `#requests`, chữ
+  `requestText`); đọc `api/stock-request` mỗi lần làm mới (như `api/transfer`); P-13 (`stock-declined:<id>`) khi trụ sở báo
+  không đủ hàng; phiếu cần xuất có thêm nút Từ chối (`data-reject`, hỏi `confirm`, `POST api/transfer/{id}/reject`).
+  Dashboard tab Chuyển hàng thẻ `#req-card` (`renderRequests`, `requestState`: chờ trụ sở / đang chuyển / đã nhận x/y / đã
+  báo; nút Tạo phiếu điền form, CN gửi `requestSource`, `trRequest` gắn `stock_request_id` khi vẫn đúng CN nhận, mặt hàng;
+  nút Báo không đủ hàng `POST api/stock-request/{id}/decline`, `#req-msg`); `transferText` có "CNx từ chối"; cảnh báo D-27
+  (`transfer-rejected:<id>`), D-28 (`stock-request:<id>`); chấm tab vàng khi có yêu cầu chờ.
 - POS ẩn thông báo: nút × mỗi dòng, "Ẩn tất cả" (`#notif-hide-all`), "Hiện lại" (`visiblePos(list, dismissed, prune)`:
   nhớ id kèm mức, `localStorage` `minigo.posDismissed<tiền tố /cnX/>`; nặng lên thì hiện lại; hết thì quên, chỉ xét khi chi
   nhánh trả lời). Lượt ghi hộ bị từ chối không có ×, vẫn tắt bằng "Đã biết".

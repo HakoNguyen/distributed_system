@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from common.config import BRANCH_ID, RECOVERY_STALE_S, RECOVERY_TIMEOUT_S, TRANSFER_TOPIC
 from common.db import pool
-from common.models import CatalogRecord, HandoffItem, TransferRecord
+from common.models import CatalogRecord, HandoffItem, StockRequestCreate, StockRequestRecord, TransferRecord
 
 # Trạng thái phục hồi của chi nhánh (vòng 6, PT-14), trong bộ nhớ branch_api. Khởi động luôn ở RECOVERING: chưa nhận
 # bán cho tới khi luồng phục hồi (workers/recovery.py) đã kéo và áp xong ghi hộ ở mọi bản sao (docs/spec.md mục 4).
@@ -566,9 +566,9 @@ def apply_transfer(record: dict, offset: int) -> str:
             # Bước của nơi khác: chỉ đi tới; published_at = now(): không có gì để chi nhánh này gửi lại
             n = conn.execute(
                 f"""INSERT INTO transfer (transfer_id, from_branch, to_branch, product_id, qty, status, reason, expire_s,
-                                         published_at)
+                                         published_at, stock_request_id)
                     VALUES (%(transfer_id)s, %(from_branch)s, %(to_branch)s, %(product_id)s, %(qty)s, %(step)s,
-                            %(reason)s, %(expire_s)s, now())
+                            %(reason)s, %(expire_s)s, now(), %(stock_request_id)s)
                     ON CONFLICT (transfer_id) DO UPDATE
                     SET status = EXCLUDED.status, reason = EXCLUDED.reason, updated_at = now()
                     WHERE {_FORWARD}""",
@@ -641,7 +641,8 @@ def relay_transfers(send: Callable[[list[dict]], None], limit: int = 200) -> int
     Lời gọi mạng nằm ngoài transaction; lỗi thì không đánh dấu gì, lần sau gửi lại (bên nhận áp lũy đẳng)."""
     with pool.connection() as conn:
         rows = conn.execute(
-            """SELECT transfer_id, status AS step, from_branch, to_branch, product_id, qty, expire_s, reason
+            """SELECT transfer_id, status AS step, from_branch, to_branch, product_id, qty, expire_s, reason,
+                      stock_request_id
                FROM transfer WHERE published_at IS NULL ORDER BY updated_at, transfer_id LIMIT %s""",
             (limit,),
         ).fetchall()
@@ -663,4 +664,91 @@ def list_transfers() -> list[dict]:
                       t.seen_at, t.movement_id, t.published_at
                FROM transfer t LEFT JOIN product p USING (product_id)
                ORDER BY t.seen_at DESC, t.transfer_id LIMIT 50"""
+        ).fetchall()
+
+
+def reject_transfer(transfer_id: str) -> dict:
+    """CN nguồn từ chối phiếu chưa xuất (vòng 12): cùng câu UPDATE có điều kiện với huỷ và quá hạn, nên chạy đua với xuất
+    chỉ một bên thắng (PT-16). Không đổi tồn, không giữ khoá chờ ai: lối kết thúc trước bước then chốt, không phải 2PC."""
+    with pool.connection() as conn, conn.transaction():
+        if conn.execute(_CANCEL + "transfer_id = %s", ("rejected", BRANCH_ID, transfer_id)).rowcount:
+            return {"transfer_id": transfer_id, "status": "CANCELLED", "reason": "rejected"}
+        cur = conn.execute("SELECT status, reason, from_branch FROM transfer WHERE transfer_id = %s",
+                           (transfer_id,)).fetchone()
+    if cur is None:
+        raise HTTPException(404, {"error": "transfer_not_found"})
+    if cur["from_branch"] == BRANCH_ID and cur["reason"] == "rejected":  # POS gửi lại: kết quả cũ
+        return {"transfer_id": transfer_id, "status": "CANCELLED", "reason": "rejected", "replayed": True}
+    raise HTTPException(409, {"error": "transfer_not_rejectable", "status": cur["status"]})
+
+
+# ---------------------------------------------------------------------------
+# 8. Yêu cầu thêm hàng (vòng 12, PT-16). Chi nhánh ghi yêu cầu vào CSDL của mình (PT-01), relay đưa STOCK_REQUESTED lên
+#    topic `transfer`; trụ sở chọn CN nguồn (phiếu mang stock_request_id) hoặc báo không đủ hàng (STOCK_DECLINED).
+# ---------------------------------------------------------------------------
+def create_stock_request(req: StockRequestCreate) -> dict:
+    """Ghi yêu cầu, MỘT câu INSERT, không gọi mạng. Gửi lại cùng mã thì trả dòng cũ (PT-08)."""
+    with pool.connection() as conn, conn.transaction():
+        if not conn.execute("SELECT 1 FROM product WHERE product_id = %s", (req.product_id,)).fetchone():
+            raise HTTPException(404, {"error": "product_not_found"})
+        row = conn.execute(
+            """INSERT INTO stock_request (stock_request_id, product_id, qty) VALUES (%s, %s, %s)
+               ON CONFLICT (stock_request_id) DO NOTHING RETURNING stock_request_id, product_id, qty, status""",
+            (req.stock_request_id, req.product_id, req.qty),
+        ).fetchone()
+        if row:
+            return row
+        old = conn.execute("SELECT stock_request_id, product_id, qty, status FROM stock_request WHERE stock_request_id = %s",
+                           (req.stock_request_id,)).fetchone()
+    return {**old, "replayed": True}
+
+
+def relay_stock_requests(send: Callable[[list[dict]], None], limit: int = 200) -> int:
+    """Gửi yêu cầu chưa lên topic rồi mới đánh dấu (PT-03); gọi mạng ngoài transaction, lỗi thì lần sau gửi lại."""
+    with pool.connection() as conn:
+        rows = conn.execute(
+            """SELECT stock_request_id, 'STOCK_REQUESTED' AS step, %s AS branch_id, product_id, qty
+               FROM stock_request WHERE published_at IS NULL ORDER BY created_at, stock_request_id LIMIT %s""",
+            (BRANCH_ID, limit),
+        ).fetchall()
+    if not rows:
+        return 0
+    send(rows)
+    with pool.connection() as conn:
+        conn.execute("UPDATE stock_request SET published_at = now() WHERE stock_request_id = ANY(%s)",
+                     ([r["stock_request_id"] for r in rows],))
+    return len(rows)
+
+
+def apply_stock_request(record: dict, offset: int) -> str:
+    """Áp bản ghi yêu cầu từ topic `transfer`, MỘT transaction kèm tiến độ. Chỉ yêu cầu của chi nhánh này; chỉ đi tới
+    (OPEN -> DECLINED). Sai dạng: ValueError, không ghi gì."""
+    rec = StockRequestRecord.model_validate(record)
+    with pool.connection() as conn, conn.transaction():
+        _progress(conn, offset)
+        if rec.branch_id != BRANCH_ID:
+            return "ignored"
+        n = conn.execute(
+            """INSERT INTO stock_request (stock_request_id, product_id, qty, status, published_at)
+               VALUES (%(stock_request_id)s, %(product_id)s, %(qty)s,
+                       CASE WHEN %(step)s = 'STOCK_DECLINED' THEN 'DECLINED' ELSE 'OPEN' END, now())
+               ON CONFLICT (stock_request_id) DO UPDATE SET status = EXCLUDED.status, updated_at = now()
+               WHERE stock_request.status = 'OPEN' AND EXCLUDED.status = 'DECLINED'""",
+            rec.model_dump(),
+        ).rowcount
+    return "applied" if n else "stale"
+
+
+def list_stock_requests() -> list[dict]:
+    """Yêu cầu của chi nhánh này cho POS, kèm các phiếu đáp ứng. Chỉ đọc."""
+    with pool.connection() as conn:
+        return conn.execute(
+            """SELECT r.stock_request_id, r.product_id, coalesce(p.name, 'Mã ' || r.product_id) AS name, r.qty, r.status,
+                      r.created_at, extract(epoch FROM now() - r.updated_at)::int AS age_s,
+                      coalesce((SELECT json_agg(json_build_object('transfer_id', t.transfer_id, 'from_branch',
+                                       t.from_branch, 'qty', t.qty, 'status', t.status, 'reason', t.reason)
+                                       ORDER BY t.seen_at)
+                                FROM transfer t WHERE t.stock_request_id = r.stock_request_id), '[]') AS transfers
+               FROM stock_request r LEFT JOIN product p USING (product_id)
+               ORDER BY r.created_at DESC, r.stock_request_id LIMIT 50"""
         ).fetchall()

@@ -58,6 +58,8 @@ def overview():
             "revenue": replica.query_revenue(conn),
             # Vòng 10: phiếu điều chuyển ghép từ topic transfer, cho bảng theo dõi và D-25, D-26
             "transfers": replica.query_transfers(conn),
+            # Vòng 12: yêu cầu thêm hàng của các chi nhánh
+            "stock_requests": replica.query_stock_requests(conn),
         }
 
 
@@ -89,6 +91,18 @@ def put_transfer(req: TransferRequest, transfer_id: str = PathParam(pattern=TRAN
 def cancel_transfer(transfer_id: str):
     """Trụ sở yêu cầu huỷ phiếu chưa xuất; CN nguồn quyết (PT-16)."""
     return replica.request_cancel(transfer_id, catalog.send_transfer)
+
+
+@router.post("/api/stock-request/{stock_request_id}/decline")
+def decline_stock_request(stock_request_id: str):
+    """Trụ sở báo không đủ hàng cho yêu cầu của chi nhánh (vòng 12): đưa STOCK_DECLINED lên topic. Không ghi CSDL."""
+    return replica.decline_stock_request(stock_request_id, catalog.send_transfer)
+
+
+@router.get("/api/stock-request")
+def get_stock_requests():
+    with pool.connection() as conn:
+        return replica.query_stock_requests(conn)
 
 
 @router.get("/api/transfer")

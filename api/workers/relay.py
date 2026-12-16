@@ -25,7 +25,7 @@ from confluent_kafka import Producer
 
 from common.config import BRANCH_ID, KAFKA_BROKERS, TOPIC, TRANSFER_TOPIC
 from common.db import open_pool
-from services.branch import outbox_backlog, record_relay_result, relay_batch, relay_transfers
+from services.branch import outbox_backlog, record_relay_result, relay_batch, relay_stock_requests, relay_transfers
 
 TAG = f"[relay cn{BRANCH_ID}]"
 # Healthcheck (vòng 7): mỗi lượt vòng lặp chạm file này; lỗi Redpanda vẫn chạy hết lượt nên vẫn "sống", chỉ treo mới hỏng
@@ -85,6 +85,11 @@ def send_transfers(records: list[dict]) -> None:
     send(records, TRANSFER_TOPIC, lambda r: r["transfer_id"])
 
 
+def send_stock_requests(records: list[dict]) -> None:
+    """Yêu cầu thêm hàng của chi nhánh này (vòng 12) lên topic `transfer`, khoá = stock_request_id."""
+    send(records, TRANSFER_TOPIC, lambda r: r["stock_request_id"])
+
+
 def main() -> None:
     open_pool()
     print(f"{TAG} Bắt đầu. Gửi tới {KAFKA_BROKERS}, topic {TOPIC}")
@@ -93,7 +98,7 @@ def main() -> None:
         ALIVE.touch()
         try:
             # Sự kiện tồn trước, bước điều chuyển sau; thứ tự giữa hai topic không quan trọng (bộ đếm nằm trong ô)
-            n = relay_batch(send) + relay_transfers(send_transfers)
+            n = relay_batch(send) + relay_transfers(send_transfers) + relay_stock_requests(send_stock_requests)
             if n:
                 record_relay_result(None)
                 print(f"{TAG} Đã gửi {n} sự kiện, bước điều chuyển")

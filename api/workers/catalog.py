@@ -52,6 +52,11 @@ def _transfer_offset() -> int:
 def _apply(topic: str, record: dict, offset: int) -> str:
     svc = branch if ROLE == "branch" else replica
     if topic == TRANSFER_TOPIC:
+        if not isinstance(record, dict):
+            raise ValueError("bản ghi không phải object")
+        # Vòng 12: cùng topic có yêu cầu thêm hàng, phân biệt bằng step STOCK_*
+        if str(record.get("step", "")).startswith("STOCK_"):
+            return svc.apply_stock_request(record, offset)
         return svc.apply_transfer(record, offset)
     return svc.apply_catalog(record, offset + 1)
 
@@ -62,8 +67,9 @@ def send(record: dict) -> int:
 
 
 def send_transfer(record: dict) -> int:
-    """Đưa một bước phiếu điều chuyển (tạo, yêu cầu huỷ) lên topic `transfer`, khoá = transfer_id; trả offset (vòng 10)."""
-    return _produce(TRANSFER_TOPIC, record["transfer_id"], record)
+    """Đưa một bước phiếu điều chuyển (tạo, yêu cầu huỷ) hoặc lệnh báo không đủ hàng (vòng 12) lên topic `transfer`,
+    khoá = transfer_id hoặc stock_request_id; trả offset (vòng 10)."""
+    return _produce(TRANSFER_TOPIC, record.get("transfer_id") or record["stock_request_id"], record)
 
 
 def _produce(topic: str, key: str, record: dict) -> int:

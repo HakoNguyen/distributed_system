@@ -19,7 +19,7 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   và tooltip ở góc phải trên. Tên tab hiển thị: Tổng quan, Tồn kho, Chuyển hàng, Mặt hàng & giá,
   Lịch sử bán, nhập, Kỹ thuật (hash giữ nguyên). Góc phải trên `.topbar`: chấm `#side-sync` (số liệu chi nhánh) và vệt chữ máy chủ đã trả lời `#served`, chi tiết máy chủ, đường truy cập (`gateText`) nằm ở tooltip. Thanh bên (menu,
   selftest) và bốn tab `#tong-quan` (ô số liệu, bảng chi nhánh, cần đặt thêm hàng), `#ton-kho` (tìm, lọc dưới
-  ngưỡng), `#su-kien` (danh sách, truy vết), `#he-thong` (đồng bộ của bản sao đang trả lời, sơ đồ, bảng kỹ thuật
+  ngưỡng), `#su-kien` (danh sách, truy vết; khung truy vết là thẻ nổi bên phải `#trace` (ẩn tới khi chọn dòng, bảng chiếm cả chiều ngang), đóng bằng nút Đóng, bấm ra ngoài hoặc Esc (`closeTrace`; Esc khi chuông đang mở chỉ đóng chuông)), `#he-thong` (đồng bộ của bản sao đang trả lời, sơ đồ, bảng kỹ thuật
   chi nhánh, bảng bản sao). Tab đang mở nằm trong `location.hash`; `docs/demo.md` mục 5 dùng các tên này. Tab ẩn bằng
   thuộc tính `hidden` (luật `[hidden]` có `!important` vì panel có `display` riêng); mọi tab vẫn được vẽ mỗi lần làm
   mới. Mỗi lần làm mới gọi một `api/overview` để số không bị trộn giữa hai bản sao. Đọc đơn điệu
@@ -80,15 +80,28 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   D-24 (gộp vào `sink-lost:X`). Tồn kho gắn nhãn "Ngừng bán".
 - `routers/*.py` trả trang với `Cache-Control: no-cache`: build lại image là trình duyệt thấy giao diện mới.
 - Điều chuyển (vòng 10, PT-16): dashboard tab `#dieu-chuyen` (form tạo phiếu `#tr-form`: từ, tới, mặt hàng, số lượng,
-  hạn xuất; `PUT api/transfer/{id}` qua `putJSON`, id do trang sinh `newTransferId`; bảng `#tr-table`, nút Huỷ chỉ khi
+  hạn xuất; ô mặt hàng ghi tồn CN gửi, CN nhận theo `overview.inventory` (`trProductText`, `fillTrProducts`, dòng `#tr-stock` dưới form); `PUT api/transfer/{id}` qua `putJSON`, id do trang sinh `newTransferId`; bảng `#tr-table`, nút Huỷ chỉ khi
   phiếu còn chờ xuất: `POST api/transfer/{id}/cancel` qua `sendJSON`); thẻ "Cần đặt thêm hàng" có nút gợi ý dưới tên mặt
   hàng (`suggestTransfers`: nguồn thừa nhiều nhất, giữ lại gấp đôi ngưỡng; bỏ chỗ đã có phiếu đang mở), bấm thì điền form
   và mở tab; tab Tồn kho cột "Đang đi đường" (`in_transit`), "Toàn chuỗi" gồm hàng đang đi đường; ô `#kpi-total` ghi "gồm n
   đang đi đường"; chữ trạng thái `transferText`; cảnh báo D-25 (`transfer-stuck:<id>`, `TRANSFER_STUCK_S` 60, gộp vào
-  `branch:<CN đích>`), D-26 (`transfer-expired:<id>`, ttl 5 phút). POS: thẻ `#transfers-card` trên bảng hàng (ẩn khi không có phiếu), và màn Chuyển hàng riêng (`#nav-transfer`, `viewTransfer`,
+  `branch:<CN đích>`), D-26 (`transfer-expired:<id>`, ttl 5 phút). POS: thẻ `#transfers-card` trên bảng hàng (ẩn khi không có phiếu), và màn Chuyển hàng riêng (`#nav-transfer`, `view = "transfer"`,
   lớp `body.view-transfer` ẩn bảng hàng, luôn hiện thẻ kèm dòng trống); số phiếu cần bấm ở `#tr-count` (thanh bên) và ô `#kpi-tr` (`transferActions`:
   CN nguồn nút Xuất khi phiếu chờ xuất, CN đích nút Nhận khi đã biết phiếu đã xuất), đọc `api/transfer` sau khi
   inventory, status trả lời (lỗi thì giữ danh sách cũ, không tính là chi nhánh lỗi), chi nhánh không trả lời thì ẩn; nút
   khoá khi không ở chế độ `local`. Xuất/Nhận lũy đẳng theo phiếu: lỗi mạng thì bấm lại an toàn.
+- Lịch sử bán, nhập: dashboard tab `#su-kien` có nút lọc `.ev-filter` Bán / Nhập / Điều chuyển (`TRANSFER`: so tiền tố, gồm cả hai chiều; đang lọc thì `loadFiltered` gọi `api/events?move_type=`, lọc trong CSDL; `filterEvents` chỉ tạm lọc 30 dòng của overview; bấm lại nút đang chọn thì
+  về danh sách chung); POS màn riêng `#nav-history` (`view` = `pos` | `transfer` | `history`, lớp `body.view-history`,
+  thẻ `#history-card`, nút `.h-filter` Bán / Nhập / Điều chuyển, `filterMoves`, `renderPager` dùng chung với bảng hàng), đọc `api/movements` khi mở màn
+  và mỗi lần làm mới lúc đang mở; chi nhánh không trả lời thì không hiện số cũ. Cả hai: số lượng không ghi dấu, nền đỏ
+  nhạt là hàng ra (`.q.out`), xanh nhạt là hàng vào (`.q.in`); chữ loại `MOVE_TEXT`; dòng chuyển hàng ở dashboard ghi cột Chi nhánh theo chiều đi "CN gửi → CN nhận" (chi nhánh của dòng đậm, bên kia nhạt; `transferPartner` đoán theo `overview.transfers`: cùng chi nhánh, mặt hàng, số lượng, chỉ ghi khi các phiếu khớp về một chi nhánh, không thì chỉ ký hiệu `⇄` `.tr-ico`); POS cột Loại "Chuyển cho CNx" / "Nhận từ CNx" theo `partner_branch` của `api/movements` (chính xác, nối `transfer.movement_id`).
+- Biểu đồ Tổng quan (`#sales-card`, dưới ô số liệu): doanh thu theo ngày (cột HTML, `.colchart`) và 8 mặt hàng bán chạy
+  (thanh ngang `.hbar`), một màu `--accent`; lọc chi nhánh, mặt hàng (`fillSalesFilters` từ overview), khoảng ngày (nút
+  Hôm nay / 7 / 30 ngày hoặc chọn ngày, `lastDays`); `loadSales` gọi `api/sales` qua `fetchWithTimeout` khi đổi lọc và mỗi
+  `SALES_EVERY_MS`; trục `niceMax`, tiền rút gọn `compact` ("1,5 triệu"); chú thích `#chart-tip` khi rê chuột hoặc Tab qua
+  cột; "Xem dạng bảng" `#days-table`.
+- POS ẩn thông báo: nút × mỗi dòng, "Ẩn tất cả" (`#notif-hide-all`), "Hiện lại" (`visiblePos(list, dismissed, prune)`:
+  nhớ id kèm mức, `localStorage` `minigo.posDismissed<tiền tố /cnX/>`; nặng lên thì hiện lại; hết thì quên, chỉ xét khi chi
+  nhánh trả lời). Lượt ghi hộ bị từ chối không có ×, vẫn tắt bằng "Đã biết".
 
 Quy tắc chung xem CLAUDE.md ở gốc repo.

@@ -3,7 +3,9 @@
 Nginx ở máy A chia yêu cầu cho các bản sao. Người dùng không biết mình đang được
 bản sao nào phục vụ; mỗi phản hồi vẫn ghi "served_by" để lúc demo nhìn thấy được.
 """
+from datetime import date
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Path as PathParam
 from fastapi.responses import FileResponse
@@ -149,9 +151,16 @@ def inventory():
 
 
 @router.get("/api/events")
-def events(limit: int = 30):
+def events(limit: int = 30, move_type: Literal["SALE", "RECEIPT", "TRANSFER", "TRANSFER_OUT", "TRANSFER_IN"] | None = None):
     with pool.connection() as conn:
-        return replica.query_events(conn, limit)
+        return replica.query_events(conn, limit, move_type)
+
+
+@router.get("/api/sales")
+def sales(date_from: date, date_to: date, branch_id: int | None = None, product_id: int | None = None):
+    """Biểu đồ Tổng quan: doanh thu theo ngày, mặt hàng bán chạy. Chỉ đọc."""
+    with pool.connection() as conn:
+        return replica.query_sales(conn, date_from, date_to, branch_id, product_id)
 
 
 @router.get("/api/stats")

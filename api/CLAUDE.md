@@ -31,7 +31,7 @@ Một image, bốn tiến trình (`infra/compose.yml`). Mục cần đọc: `doc
   `services/branch.py`: `apply_catalog` (mặt hàng mới: tồn 0 + INIT qua outbox), `catalog_version`; `_change_stock` đọc
   `price`, `active` trong cùng transaction (409 `product_discontinued`), ghi `unit_price`; ghi hộ áp lại truyền
   `unit_price` của lượt ghi hộ vào `change_stock`. `services/replica.py`: `apply_catalog`, `catalog_version(conn)`,
-  `query_catalog`, `query_revenue` (từ `event_log`, ngày theo `node_time` ở `REVENUE_TZ`); `store_handoff` chốt giá theo
+  `query_catalog`, `query_revenue` (từ `event_log`, ngày theo `node_time` ở `REVENUE_TZ`), `query_sales` (`GET /api/sales`, biểu đồ Tổng quan, cùng luật); `store_handoff` chốt giá theo
   `product` của bản sao. Router ghép `catalog.status(version)` vào `/api/status` (chi nhánh) và digest (bản sao).
 - Trong container, `api/` nằm ở `/app`, cạnh `common/`, `web/`, `tre.sh`. Import theo dạng
   `from common.config import ...`, `from services import branch`.
@@ -40,7 +40,7 @@ Một image, bốn tiến trình (`infra/compose.yml`). Mục cần đọc: `doc
   nơi khác chỉ đi tới), `ship_transfer`, `receive_transfer` (qua `_transfer_step`: một transaction đổi phiếu có điều kiện,
   sửa tồn có điều kiện kèm `transfer_out_total`/`transfer_in_total`, `record_movement` TRANSFER_OUT/IN với `request_id`
   `<id>:OUT|IN`), `expire_transfers` (CN nguồn, đồng hồ CSDL của nó), `relay_transfers(send)` (bảng `transfer` là outbox
-  của bước), `list_transfers`, `transfer_offset`; `record_movement` đọc bộ đếm của dòng tồn đưa vào mọi sự kiện;
+  của bước), `list_transfers`, `transfer_offset`, `list_movements` (`GET /api/movements`: 100 dòng sổ cái mới nhất, bỏ INIT, kèm `partner_branch` nối `transfer.movement_id`, cho màn Lịch sử của POS); `record_movement` đọc bộ đếm của dòng tồn đưa vào mọi sự kiện;
   `snapshot` có bộ đếm. `services/replica.py`: `merge_cells` ghi cả bộ đếm; `query_inventory` có `in_transit`, `total`
   gồm hàng đang đi đường; `publish_transfer`, `request_cancel` (chỉ đưa lên topic, không ghi CSDL), `apply_transfer`
   (`transfer_snapshot`), `query_transfers`, `transfer_offset`. `workers/catalog.py`: cùng consumer `assign` thêm

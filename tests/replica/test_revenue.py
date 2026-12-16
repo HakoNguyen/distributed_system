@@ -60,3 +60,32 @@ def test_handoff_sale_counts_at_handoff_price_rejected_not_counted(replica_clien
         replica.apply_event(p)
 
     assert revenue(replica_client) == {"1": {"amount": 14000, "sales": 1}}
+
+
+def sales(client, **params) -> dict:
+    return client.get("/api/sales", params={"date_from": "2026-03-09", "date_to": "2026-03-11", **params}).json()
+
+
+def test_sales_chart_by_local_day_filter_and_top_products(replica_client):
+    """PT-15, PT-05: biểu đồ Tổng quan cộng theo ngày giờ Việt Nam của node_time (18:00 UTC ngày 9 là ngày 10), đủ mọi
+    ngày trong khoảng (ngày không bán là 0), lọc theo chi nhánh, mặt hàng; nhập hàng không tính."""
+    replica.apply_event(event(1, 48, qty_delta=-2, unit_price=5000, node_time="2026-03-09T18:00:00+00:00"))
+    replica.apply_event(event(2, 47, qty_delta=-1, unit_price=4000, node_time="2026-03-10T03:00:00+00:00"))
+    replica.apply_event(event(3, 50, move_type="RECEIPT", qty_delta=3, node_time="2026-03-10T03:00:00+00:00"))
+    replica.apply_event(event(1, 9, branch_id=3, product_id=2, qty_delta=-3, unit_price=10000,
+                              node_time="2026-03-11T03:00:00+00:00"))
+
+    s = sales(replica_client)
+    assert [(d["day"], d["amount"], d["qty"]) for d in s["days"]] == [
+        ("2026-03-09", 0, 0), ("2026-03-10", 14000, 3), ("2026-03-11", 30000, 3)]
+    assert [(p["product_id"], p["amount"], p["qty"]) for p in s["products"]] == [(2, 30000, 3), (1, 14000, 3)]
+    assert all(p["name"] for p in s["products"])
+    assert [d["amount"] for d in sales(replica_client, branch_id=2)["days"]] == [0, 14000, 0]
+    assert sales(replica_client, product_id=2)["products"] == [s["products"][0]]
+
+
+def test_sales_chart_rejects_bad_range(replica_client):
+    """Khoảng ngày ngược hoặc quá 92 ngày: 422, không quét cả bảng."""
+    for f, t in [("2026-03-11", "2026-03-10"), ("2026-01-01", "2026-04-30")]:
+        r = replica_client.get("/api/sales", params={"date_from": f, "date_to": t})
+        assert r.status_code == 422 and r.json()["detail"]["error"] == "bad_date_range"

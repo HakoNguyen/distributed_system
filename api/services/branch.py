@@ -240,6 +240,22 @@ def movement(movement_id: int) -> dict:
     return {"branch_id": BRANCH_ID, **row}
 
 
+def list_movements() -> list[dict]:
+    """100 dòng sổ cái mới nhất (bỏ INIT) cho màn Lịch sử của POS; dòng chuyển hàng kèm chi nhánh bên kia. Chỉ đọc."""
+    with pool.connection() as conn:
+        return conn.execute(
+            """SELECT m.movement_id, m.product_id, coalesce(p.name, 'Mã ' || m.product_id) AS name, m.move_type,
+                      m.qty_delta, m.qty_after, m.unit_price, m.created_at AS node_time, o.sent_at,
+                      CASE m.move_type WHEN 'TRANSFER_OUT' THEN t.to_branch WHEN 'TRANSFER_IN' THEN t.from_branch END
+                        AS partner_branch
+               FROM stock_movement m LEFT JOIN product p USING (product_id)
+               LEFT JOIN outbox o ON o.event_id = m.movement_id
+               LEFT JOIN transfer t ON t.movement_id = m.movement_id
+               WHERE m.move_type <> 'INIT'
+               ORDER BY m.movement_id DESC LIMIT 100"""
+        ).fetchall()
+
+
 def outbox_backlog() -> dict:
     """Số sự kiện chưa gửi và tuổi của sự kiện cũ nhất (giây)."""
     with pool.connection() as conn:

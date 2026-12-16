@@ -6,7 +6,7 @@ Nó chỉ đọc/ghi CSDL của chính mình: bảng tổng hợp dựng lại t
 """
 import json
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import psycopg
 from fastapi import HTTPException
@@ -452,16 +452,17 @@ def query_inventory(conn):
     return list(products.values())
 
 
-def query_events(conn, limit=30):
+def query_events(conn, limit=30, move_type: str | None = None):
+    """Sự kiện mới nhất theo lúc nhận; move_type lọc ngay trong CSDL theo tiền tố (TRANSFER = cả chuyển đi lẫn chuyển đến)."""
     return conn.execute(
         """SELECT e.*, coalesce(p.name, 'Mã ' || e.product_id) AS product_name,
                   -- trễ từ lúc chi nhánh ghi nhận tới lúc bản sao này nhận được
                   round(extract(epoch FROM e.received_at - e.node_time) * 1000)::bigint AS lag_ms
            FROM event_log e LEFT JOIN product p USING (product_id)
-           WHERE e.move_type <> 'INIT'
+           WHERE e.move_type <> 'INIT' AND (%s::text IS NULL OR starts_with(e.move_type, %s))
            ORDER BY e.received_at DESC, e.movement_id DESC
            LIMIT %s""",
-        (min(limit, 200),),
+        (move_type, move_type, min(limit, 200)),
     ).fetchall()
 
 
@@ -613,6 +614,35 @@ def query_revenue(conn) -> dict:
            GROUP BY branch_id ORDER BY branch_id""",
         {"tz": REVENUE_TZ},
     ).fetchall()}
+
+
+_SALES = """WITH s AS (
+    SELECT (node_time AT TIME ZONE %(tz)s)::date AS day, product_id,
+           -qty_delta::bigint AS qty, -qty_delta::bigint * unit_price AS amount
+    FROM event_log
+    WHERE move_type = 'SALE' AND unit_price IS NOT NULL
+      AND (node_time AT TIME ZONE %(tz)s)::date BETWEEN %(f)s AND %(t)s
+      AND (%(b)s::int IS NULL OR branch_id = %(b)s) AND (%(p)s::int IS NULL OR product_id = %(p)s))"""
+
+
+def query_sales(conn, date_from: date, date_to: date, branch_id: int | None, product_id: int | None) -> dict:
+    """Biểu đồ Tổng quan: doanh thu theo ngày (đủ mọi ngày trong khoảng) và 8 mặt hàng doanh thu cao nhất. Cùng luật
+    với query_revenue (SALE có giá, ngày theo node_time ở REVENUE_TZ). Khoảng tối đa 92 ngày (giới hạn số dòng trả về)."""
+    if not 0 <= (date_to - date_from).days < 92:
+        raise HTTPException(422, {"error": "bad_date_range"})
+    args = {"tz": REVENUE_TZ, "f": date_from, "t": date_to, "b": branch_id, "p": product_id}
+    days = conn.execute(
+        _SALES + """
+        SELECT d::date AS day, coalesce(sum(s.amount), 0)::bigint AS amount, coalesce(sum(s.qty), 0)::bigint AS qty
+        FROM generate_series(%(f)s::date, %(t)s::date, interval '1 day') d LEFT JOIN s ON s.day = d::date
+        GROUP BY d ORDER BY d""", args).fetchall()
+    products = conn.execute(
+        _SALES + """
+        SELECT s.product_id, coalesce(p.name, 'Mã ' || s.product_id) AS name,
+               sum(s.amount)::bigint AS amount, sum(s.qty)::bigint AS qty
+        FROM s LEFT JOIN product p USING (product_id)
+        GROUP BY s.product_id, p.name ORDER BY amount DESC, s.product_id LIMIT 8""", args).fetchall()
+    return {"days": days, "products": products}
 
 
 # ---------------------------------------------------------------------------

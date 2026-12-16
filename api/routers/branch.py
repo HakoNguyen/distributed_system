@@ -47,6 +47,12 @@ def snapshot():
     return branch.snapshot()
 
 
+@router.get("/api/movements")
+def movements():
+    """Lịch sử bán, nhập cho màn Lịch sử của POS. Chỉ đọc."""
+    return branch.list_movements()
+
+
 @router.get("/api/movement/{movement_id}")
 def movement(movement_id: int):
     """Dashboard truy vết một sự kiện: mốc ở chi nhánh và lúc relay gửi xong. Chỉ đọc."""

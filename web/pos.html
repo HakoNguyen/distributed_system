@@ -509,15 +509,14 @@ document.getElementById("transfers").addEventListener("click", async (ev) => {
 });
 
 // Yêu cầu thêm hàng (vòng 12): chi nhánh chỉ nói cần gì, bao nhiêu; trụ sở chọn chi nhánh chuyển hoặc báo không đủ hàng.
-// Tình trạng ghép từ các phiếu đáp ứng. Hàm thuần: selftest.
+// Ba tình trạng: Chờ xử lý / Đã duyệt (trụ sở đã tạo phiếu, chi tiết ở tooltip) / Đã huỷ (trụ sở báo không đủ hàng, P-13).
+// Phiếu bị CN nguồn từ chối hay quá hạn không tính là duyệt. Hàm thuần: selftest.
 function requestText(r) {
-  const tr = r.transfers || [];
-  const open = tr.find((t) => t.status === "REQUESTED" || t.status === "SHIPPED");
-  const got = tr.filter((t) => t.status === "RECEIVED").reduce((s, t) => s + t.qty, 0);
-  if (r.status === "DECLINED") return { cls: "declined", text: "Trụ sở báo chưa đủ hàng: nhập ngoài hoặc gửi yêu cầu nhỏ hơn" };
-  if (open) return { cls: "", text: `Trụ sở chọn CN${open.from_branch} chuyển ${open.qty}` + (open.status === "SHIPPED" ? ", hàng đang đi đường" : ", chờ CN" + open.from_branch + " xuất") };
-  if (got) return { cls: "ok", text: `Đã nhận ${got}/${r.qty}` };
-  return { cls: "", text: tr.length ? "Chờ trụ sở chọn chi nhánh khác" : "Chờ trụ sở xử lý" };
+  const ok = (r.transfers || []).filter((t) => t.status !== "CANCELLED");
+  if (r.status === "DECLINED") return { cls: "declined", text: "Đã huỷ", title: "Trụ sở báo chưa đủ hàng: nhập ngoài hoặc gửi yêu cầu nhỏ hơn" };
+  if (ok.length) return { cls: "ok", text: "Đã duyệt",
+    title: ok.map((t) => `CN${t.from_branch} chuyển ${t.qty}: ${t.status === "RECEIVED" ? "đã nhận" : t.status === "SHIPPED" ? "đang đi đường" : "chờ xuất"}`).join("; ") };
+  return { cls: "", text: "Chờ xử lý", title: "" };
 }
 let stockRequests = [], reqId = null;   // reqId: mã đang gửi; lỗi mạng thì giữ để gửi lại không tạo yêu cầu thứ hai (PT-08)
 function renderRequests() {
@@ -527,7 +526,7 @@ function renderRequests() {
   document.querySelector("#request-form button").disabled = currentMode() !== "local";
   document.getElementById("requests").innerHTML = stockRequests.slice(0, 10).map((r) => {
     const st = requestText(r);
-    return `<li class="${st.cls}"><span><b>${r.qty} ${esc(r.name)}</b> <small>· ${clock(r.created_at)}</small></span><span class="st">${esc(st.text)}</span></li>`;
+    return `<li class="${st.cls}"><span><b>${r.qty} ${esc(r.name)}</b> <small>· ${clock(r.created_at)}</small></span><span class="st" title="${esc(st.title)}">${esc(st.text)}</span></li>`;
   }).join("") || `<li class="empty">Chưa gửi yêu cầu nào.</li>`;
 }
 ["rq-product", "rq-qty"].forEach((id) => document.getElementById(id).addEventListener("input", () => { reqId = null; }));
@@ -1271,15 +1270,15 @@ function selftest() {
   });
 
   // Vòng 12: yêu cầu thêm hàng, trụ sở báo không đủ hàng (P-13)
-  T("yêu cầu thêm hàng: tình trạng theo phiếu đáp ứng và lời báo của trụ sở", () => {
+  T("yêu cầu thêm hàng: ba tình trạng Chờ xử lý / Đã duyệt / Đã huỷ", () => {
     const rq = (o) => ({ stock_request_id: "rq1", name: "Nước", qty: 50, status: "OPEN", age_s: 10, transfers: [], ...o });
     const t = (status, reason = null) => ({ from_branch: 3, qty: 30, status, reason });
-    return requestText(rq()).text === "Chờ trụ sở xử lý" &&
-      requestText(rq({ transfers: [t("CANCELLED", "rejected")] })).text === "Chờ trụ sở chọn chi nhánh khác" &&
-      requestText(rq({ transfers: [t("REQUESTED")] })).text === "Trụ sở chọn CN3 chuyển 30, chờ CN3 xuất" &&
-      requestText(rq({ transfers: [t("SHIPPED")] })).text === "Trụ sở chọn CN3 chuyển 30, hàng đang đi đường" &&
-      requestText(rq({ transfers: [t("RECEIVED")] })).text === "Đã nhận 30/50" &&
-      requestText(rq({ status: "DECLINED" })).cls === "declined";
+    return requestText(rq()).text === "Chờ xử lý" &&
+      requestText(rq({ transfers: [t("CANCELLED", "rejected")] })).text === "Chờ xử lý" &&
+      requestText(rq({ transfers: [t("REQUESTED")] })).text === "Đã duyệt" &&
+      requestText(rq({ transfers: [t("CANCELLED", "rejected"), t("SHIPPED")] })).title === "CN3 chuyển 30: đang đi đường" &&
+      requestText(rq({ transfers: [t("RECEIVED")] })).text === "Đã duyệt" &&
+      requestText(rq({ status: "DECLINED" })).text === "Đã huỷ" && requestText(rq({ status: "DECLINED" })).cls === "declined";
   });
   T("P-13 trụ sở báo không đủ hàng: vàng, mốc theo age_s, 1 ngày; yêu cầu còn chờ thì không báo", () => {
     const rq = (o) => ({ stock_request_id: "rq1", name: "Nước", qty: 50, status: "DECLINED", age_s: 30, transfers: [], ...o });

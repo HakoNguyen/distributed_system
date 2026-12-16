@@ -102,9 +102,10 @@ trong image: sửa xong phải build lại, `make local-up` hoặc `make up`).
   cột; "Xem dạng bảng" `#days-table`.
 - Yêu cầu thêm hàng (vòng 12): POS màn Chuyển hàng thẻ `#request-card` (form `#request-form`: mặt hàng, số lượng;
   `POST api/stock-request`, mã `reqId` giữ khi lỗi mạng/5xx để gửi lại không tạo yêu cầu thứ hai; danh sách `#requests`, chữ
-  `requestText`); đọc `api/stock-request` mỗi lần làm mới (như `api/transfer`); P-13 (`stock-declined:<id>`) khi trụ sở báo
+  `requestText`: chỉ ba tình trạng Chờ xử lý / Đã duyệt / Đã huỷ, chi tiết phiếu ở tooltip); đọc `api/stock-request` mỗi lần làm mới (như `api/transfer`); P-13 (`stock-declined:<id>`) khi trụ sở báo
   không đủ hàng; phiếu cần xuất có thêm nút Từ chối (`data-reject`, hỏi `confirm`, `POST api/transfer/{id}/reject`).
-  Dashboard tab Chuyển hàng thẻ `#req-card` (`renderRequests`, `requestState`: chờ trụ sở / đang chuyển / đã nhận x/y / đã
+  Dashboard tab Chuyển hàng thẻ `#req-card` (`renderRequests(mergeRequests(cũ, mới))`: gộp qua các bản sao, giữ bước
+  xa nhất từng thấy (trạng thái chỉ đi tới), bản sao code cũ không có `stock_requests` thì giữ nguyên; đang trỏ chuột/focus trong bảng thì không vẽ lại; `requestState`: chờ trụ sở / đang chuyển / đã nhận x/y / đã
   báo; nút Tạo phiếu điền form, CN gửi `requestSource`, `trRequest` gắn `stock_request_id` khi vẫn đúng CN nhận, mặt hàng;
   nút Báo không đủ hàng `POST api/stock-request/{id}/decline`, `#req-msg`); `transferText` có "CNx từ chối"; cảnh báo D-27
   (`transfer-rejected:<id>`), D-28 (`stock-request:<id>`); chấm tab vàng khi có yêu cầu chờ.

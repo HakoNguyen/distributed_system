@@ -2143,6 +2143,21 @@
         : last.reason === "expired" ? ` · CN${last.from_branch} quá hạn chưa xuất` : " · phiếu trước đã huỷ";
       return { s: "warn", wait: true, text: "Chờ trụ sở xử lý" + why };
     }
+    // Gộp yêu cầu qua các lần làm mới: mỗi lần có thể là một bản sao khác, nhận tin lệch nhau vài giây (hoặc chạy code cũ,
+    // không có stock_requests). Trạng thái chỉ đi tới nên giữ bước xa nhất từng thấy: dòng không ẩn hiện, không lùi.
+    const TR_RANK = { REQUESTED: 0, SHIPPED: 1, CANCELLED: 2, RECEIVED: 2 };
+    function mergeRequests(prev = [], next) {
+      if (!next) return prev;
+      const byId = new Map(prev.map((r) => [r.stock_request_id, r]));
+      for (const n of next) {
+        const p = byId.get(n.stock_request_id);
+        if (!p) { byId.set(n.stock_request_id, n); continue; }
+        const tr = new Map(p.transfers.map((t) => [t.transfer_id, t]));
+        n.transfers.forEach((t) => { const o = tr.get(t.transfer_id); if (!o || TR_RANK[t.status] > TR_RANK[o.status]) tr.set(t.transfer_id, t); });
+        byId.set(n.stock_request_id, { ...n, status: p.status === "DECLINED" ? "DECLINED" : n.status, transfers: [...tr.values()] });
+      }
+      return [...byId.values()].sort((a, b) => (a.requested_at < b.requested_at ? 1 : -1)).slice(0, 100);
+    }
     // Chi nhánh gửi gợi ý cho yêu cầu: nơi còn nhiều mã đó nhất, trừ chính chi nhánh yêu cầu
     function requestSource(r, inventory = []) {
       const p = inventory.find((x) => x.product_id === r.product_id);
@@ -2662,7 +2677,7 @@
       }
       const open = trData.filter((t) => t.status === "REQUESTED" || t.status === "SHIPPED");
       const stuck = trData.filter((t) => t.status === "SHIPPED" && t.age_s >= TRANSFER_STUCK_S);
-      const waiting = renderRequests(view.stock_requests || []);
+      const waiting = renderRequests(mergeRequests(reqData, view.stock_requests));
       setDot("dieu-chuyen", stuck.length || waiting ? "warn" : "ok");
       document.getElementById("tr-count").textContent = `${open.length} phiếu đang xử lý · ${trData.length} phiếu gần nhất`;
       const { items: pageRows } = paginate("tr", trData, "pager-tr");
@@ -2736,6 +2751,9 @@
     let reqData = [], trRequest = null;   // trRequest: yêu cầu đang được điền vào form {id, to, product_id}
     function renderRequests(list) {
       reqData = list;
+      // Đang trỏ chuột hoặc focus trong bảng thì không vẽ lại, để bấm nút không trượt vì bảng vừa thay
+      const table = document.getElementById("req-table");
+      if (table.matches(":hover") || table.contains(document.activeElement)) return list.filter((r) => requestState(r).wait).length;
       const rows = list.map((r) => ({ r, st: requestState(r) })).sort((a, b) => b.st.wait - a.st.wait);
       const waiting = rows.filter((x) => x.st.wait).length;
       document.getElementById("req-count").textContent = list.length ? `${waiting} yêu cầu chờ xử lý` : "";
@@ -4159,6 +4177,16 @@
           st({ status: "DECLINED" }).text === "Đã báo không đủ hàng" &&
           a && a.since === ms(30) && a.text.startsWith("CN2 cần thêm 50 Nước") &&
           alertsFrom(inp({ stockRequests: [rq({ status: "DECLINED" })] }), now).length === 0;
+      });
+      T("yêu cầu thêm hàng: gộp qua các bản sao không lùi (dòng không ẩn, trạng thái không quay lại)", () => {
+        const rq = (id, o) => ({ stock_request_id: id, requested_at: `2026-12-16T09:0${id}:00Z`, status: "OPEN", transfers: [], ...o });
+        const t = (status) => ({ transfer_id: "t1", from_branch: 1, qty: 5, status });
+        const a = mergeRequests([], [rq("1", { transfers: [t("SHIPPED")] }), rq("2", { status: "DECLINED" })]);
+        const b = mergeRequests(a, [rq("1", { transfers: [t("REQUESTED")] })]);           // bản sao trễ: thiếu dòng 2, phiếu còn REQUESTED
+        const c = mergeRequests(b, undefined);                                             // bản sao code cũ
+        const d = mergeRequests(c, [rq("1", { transfers: [t("RECEIVED")] }), rq("2"), rq("3")]);
+        return b.length === 2 && b.find((r) => r.stock_request_id === "1").transfers[0].status === "SHIPPED" && c === b &&
+          d.map((r) => r.stock_request_id).join() === "3,2,1" && d[1].status === "DECLINED" && d[2].transfers[0].status === "RECEIVED";
       });
       T("yêu cầu thêm hàng: gợi ý CN gửi còn nhiều nhất, trừ chính CN yêu cầu", () => {
         const inv = [{ product_id: 3, by_branch: { 1: { qty: 20 }, 2: { qty: 500 }, 3: { qty: 80 } } }];
